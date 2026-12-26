@@ -92,6 +92,8 @@ def run_pipeline(job_id: int, metrics: dict | None = None):
     _progress(job_id, 35, "transcribe", "Transcribing (faster-whisper CPU/int8; mock fallback if model unavailable)")
     with _stage_timer(metrics, "transcribe"):
         t = transcribe(audio_path, duration, settings.whisper_model, settings.whisper_device, settings.whisper_compute_type, allow_download=False, log=lambda m: log(job_id, "info", m))
+    if t.get("is_mock"):
+        log(job_id, "warn", f"Transcription fallback: MOCK used (configured_model={settings.whisper_model}, reason={t.get('fallback_reason','')})")
     t_dir = sub("transcripts") / f"video_{video['id']}"
     t_dir.mkdir(parents=True, exist_ok=True)
     json_path = t_dir / "transcript.json"

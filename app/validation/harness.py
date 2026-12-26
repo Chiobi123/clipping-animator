@@ -39,7 +39,7 @@ def _dir_size(path: Path) -> int:
 
 
 def _proc_memory_mb() -> dict:
-    """Best-effort process memory. psutil optional."""
+    """Best-effort process memory. psutil optional; Windows ctypes fallback."""
     out = {"method": None, "rss_mb": None, "vms_mb": None}
     try:
         import psutil  # type: ignore
@@ -49,10 +49,10 @@ def _proc_memory_mb() -> dict:
         return out
     except Exception:
         pass
-    # Windows fallback via ctypes
+    # Windows fallback via ctypes (no extra dependency)
     try:
         import ctypes
-        from ctypes import wintypes
+        from ctypes import wintypes, sizeof, byref
         class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
             _fields_ = [
                 ('cb', wintypes.DWORD),
@@ -66,10 +66,14 @@ def _proc_memory_mb() -> dict:
                 ('PagefileUsage', ctypes.c_size_t),
                 ('PeakPagefileUsage', ctypes.c_size_t),
             ]
+        psapi = ctypes.WinDLL('psapi', use_last_error=True)
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wintypes.DWORD]
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
         counters = PROCESS_MEMORY_COUNTERS()
-        counters.cb = ctypes.sizeof(counters)
-        handle = ctypes.windll.kernel32.GetCurrentProcess()
-        if ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+        counters.cb = sizeof(counters)
+        handle = kernel32.GetCurrentProcess()
+        if psapi.GetProcessMemoryInfo(handle, byref(counters), counters.cb):
             out.update({"method": "ctypes.psapi", "rss_mb": _bytes_to_mb(counters.WorkingSetSize), "vms_mb": _bytes_to_mb(counters.PagefileUsage), "peak_rss_mb": _bytes_to_mb(counters.PeakWorkingSetSize)})
             return out
     except Exception:
@@ -120,6 +124,8 @@ class ResourceSampler:
                 m = _proc_memory_mb()
                 s["rss_mb"] = m.get("rss_mb")
                 s["vms_mb"] = m.get("vms_mb")
+                if m.get("peak_rss_mb") is not None:
+                    self.peak_rss_mb = max(self.peak_rss_mb or 0.0, float(m["peak_rss_mb"]))
         except Exception:
             pass
         if s["rss_mb"] is not None:
@@ -358,6 +364,7 @@ def run_validation(*, source_path: str | None = None, synthetic: bool = False, s
         # Collect evaluations
         trow = q1("SELECT * FROM transcripts WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,))
         report["transcription"] = {
+            "configured_model": settings.whisper_model,
             "model": (trow or {}).get("model"),
             "is_mock": bool((trow or {}).get("is_mock")),
             "language": (trow or {}).get("language"),
@@ -365,6 +372,7 @@ def run_validation(*, source_path: str | None = None, synthetic: bool = False, s
             "srt_path": (trow or {}).get("srt_path"),
             "json_path": (trow or {}).get("json_path"),
             "timestamp_source": "mock/estimated" if (trow or {}).get("is_mock") else "whisper_model_timestamps",
+            "fallback_reason": None,
         }
         if trow and trow.get("json_path") and Path(trow["json_path"]).exists():
             tj = json.loads(Path(trow["json_path"]).read_text(encoding="utf-8"))
@@ -374,6 +382,7 @@ def run_validation(*, source_path: str | None = None, synthetic: bool = False, s
                 "segment_count": len(segs),
                 "word_count": words,
                 "has_word_timestamps": any((s.get("words") or []) for s in segs),
+                "fallback_reason": tj.get("fallback_reason"),
             })
         scenes = q("SELECT * FROM scenes WHERE job_id=? ORDER BY start_s ASC", (job_id,))
         report["scene_visual"] = {

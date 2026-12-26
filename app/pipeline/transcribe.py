@@ -19,7 +19,7 @@ def write_srt(segments: list[dict], path: Path) -> Path:
     path.write_text("\n".join(lines), encoding='utf-8')
     return path
 
-def mock_transcribe(duration_s: float) -> dict:
+def mock_transcribe(duration_s: float, reason: str = "") -> dict:
     # Deterministic mock segments so the pipeline is testable without model download.
     templates = [
         "Welcome to this demo video.",
@@ -49,15 +49,16 @@ def mock_transcribe(duration_s: float) -> dict:
         i += 1
     if not segments:
         segments = [{"start": 0.0, "end": min(duration_s, 5.0), "text": "Demo clip content.", "words": []}]
-    return {"model": "MOCK", "is_mock": True, "language": "en", "segments": segments, "text": " ".join(s["text"] for s in segments)}
+    return {"model": "MOCK", "is_mock": True, "language": "en", "segments": segments, "text": " ".join(s["text"] for s in segments), "fallback_reason": reason}
 
 def transcribe(audio_path: Path, duration_s: float, model_name: str, device: str, compute_type: str, allow_download: bool = False, log: Callable[[str],None]=print) -> dict:
     # Try faster-whisper. If model isn't available locally and download not allowed, fall back to mock.
     try:
         from faster_whisper import WhisperModel
     except Exception as e:
-        log(f"faster-whisper unavailable ({e}); using MOCK transcript")
-        return mock_transcribe(duration_s)
+        reason = f"faster-whisper unavailable: {e}"
+        log(f"{reason}; using MOCK transcript")
+        return mock_transcribe(duration_s, reason=reason)
 
     try:
         # local_files_only when not allowing download
@@ -69,8 +70,9 @@ def transcribe(audio_path: Path, duration_s: float, model_name: str, device: str
         except TypeError:
             # older/newer API differences
             if not allow_download:
-                log("local_files_only not supported by this faster-whisper version; using MOCK to avoid download")
-                return mock_transcribe(duration_s)
+                reason = "local_files_only not supported by this faster-whisper version"
+                log(f"{reason}; using MOCK to avoid download")
+                return mock_transcribe(duration_s, reason=reason)
             model = WhisperModel(model_name, device=device, compute_type=compute_type)
         segs, info = model.transcribe(str(audio_path), beam_size=1, word_timestamps=True, vad_filter=False)
         segments = []
@@ -83,9 +85,11 @@ def transcribe(audio_path: Path, duration_s: float, model_name: str, device: str
                     words.append({"start": round(float(w.start), 3), "end": round(float(w.end), 3), "word": (w.word or "").strip(), "prob": round(float(getattr(w, "probability", 0.0) or 0.0), 3)})
             segments.append({"start": round(float(s.start), 3), "end": round(float(s.end), 3), "text": (s.text or "").strip(), "words": words})
         if not segments:
-            log("Whisper returned no segments; using MOCK")
-            return mock_transcribe(duration_s)
+            reason = "Whisper returned no segments"
+            log(f"{reason}; using MOCK")
+            return mock_transcribe(duration_s, reason=reason)
         return {"model": model_name, "is_mock": False, "language": getattr(info, 'language', None), "segments": segments, "text": " ".join(s["text"] for s in segments)}
     except Exception as e:
-        log(f"Whisper transcription unavailable ({e}); using MOCK transcript (no model download)")
-        return mock_transcribe(duration_s)
+        reason = f"Whisper transcription unavailable: {e}"
+        log(f"{reason}; using MOCK transcript (no model download)")
+        return mock_transcribe(duration_s, reason=reason)
