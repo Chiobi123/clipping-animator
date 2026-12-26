@@ -81,11 +81,14 @@ def _generate_windows(duration_s: float, scenes: list[dict], segments: list[dict
 
 
 def build_candidates(duration_s: float, scenes: list[dict], segments: list[dict], min_s: int, max_s: int, target_s: int,
-                     preference: str = "general", is_mock_transcript: bool = False, semantic_hints: dict | None = None, visual: dict | None = None) -> dict:
+                     preference: str = "general", is_mock_transcript: bool = False, semantic_hints: dict | None = None, visual: dict | None = None,
+                     transcript_reliability: dict | None = None) -> dict:
     raw_windows = _generate_windows(duration_s, scenes, segments, min_s, max_s, target_s)
     candidates = []
     excluded = []
     seen_texts = []
+    transcript_reliability = transcript_reliability or {}
+    transcript_unreliable = bool(is_mock_transcript) or not bool(transcript_reliability.get("is_reliable", True))
 
     for w in raw_windows:
         st, en, text = _snap_to_segments(float(w['start_s']), float(w['end_s']), segments, duration_s)
@@ -122,7 +125,16 @@ def build_candidates(duration_s: float, scenes: list[dict], segments: list[dict]
                 reasons.append("low_standalone_value")
             if s['measured_signals']['transcript_coverage'] < 0.15:
                 reasons.append("mostly_silence")
-        item['quality_flags'] = reasons
+        if transcript_unreliable:
+            item['confidence'] = min(float(item.get('confidence') or 0), 35.0)
+            item['overall_score'] = round(min(float(item.get('overall_score') or 0), 45.0), 2)
+            item['score'] = item['overall_score']
+            warn = "Transcript unreliable/mock; clip scoring and subtitles may be inaccurate."
+            item['weaknesses'] = list(item.get('weaknesses') or []) + [warn]
+            item['explanation'] = (item.get('explanation') or '') + " WARNING: transcript unreliable; treat as visual/scene-based draft only."
+            item.setdefault('quality_flags', [])
+            item['quality_flags'].append("unreliable_transcript")
+        item['quality_flags'] = reasons + ([f for f in item.get('quality_flags', []) if f not in reasons])
         dup = False
         for prev in seen_texts:
             if _text_sim(text, prev['text']) > 0.90:
@@ -132,8 +144,10 @@ def build_candidates(duration_s: float, scenes: list[dict], segments: list[dict]
         if dup:
             continue
         seen_texts.append({"start_s": c['start_s'], "text": text})
-        if reasons and s['overall_score'] < 35:
-            excluded.append({"start_s": c['start_s'], "end_s": c['end_s'], "reason": "low_quality", "detail": ", ".join(reasons)})
+        # exclude only for content-quality reasons (not merely unreliable transcript)
+        hard_reasons = [r for r in reasons if r != "unreliable_transcript"]
+        if hard_reasons and float(item.get('overall_score') or 0) < 35:
+            excluded.append({"start_s": c['start_s'], "end_s": c['end_s'], "reason": "low_quality", "detail": ", ".join(hard_reasons)})
             continue
         scored.append(item)
 
@@ -182,4 +196,4 @@ def build_candidates(duration_s: float, scenes: list[dict], segments: list[dict]
             "is_mock_transcript": c.get('is_mock_transcript', False),
             "preference": preference,
         })
-    return {"candidates": out, "excluded": excluded[:50], "preference": preference, "is_mock_transcript": is_mock_transcript}
+    return {"candidates": out, "excluded": excluded[:50], "preference": preference, "is_mock_transcript": is_mock_transcript, "transcript_unreliable": transcript_unreliable, "transcript_reliability": transcript_reliability}

@@ -217,7 +217,10 @@ async function loadAnalysis(){
     ${clipRows.length?`<table><thead><tr><th>#</th><th>Start</th><th>End</th><th>Dur</th><th>Score</th><th>Reason</th><th>Status</th></tr></thead><tbody>
       ${clipRows.map(c=>`<tr><td>${c.idx}</td><td>${fmt(c.start_s,2)}s</td><td>${fmt(c.end_s,2)}s</td><td>${fmt(c.duration_s,2)}s</td><td>${fmt(c.score,1)}</td><td>${esc(c.reason||'')}</td><td>${badge(c.status)}</td></tr>`).join('')}
     </tbody></table>`:'<div class="muted">No clips yet.</div>'}
-    ${transcript ? `<h3>Transcript (${transcript.is_mock?'MOCK':'real'})</h3><pre>${esc((transcript.text||'').slice(0,4000))}</pre>`:''}
+    ${transcript ? `<h3>Transcript (${transcript.is_mock?'MOCK / unreliable':'real'})</h3>
+      ${transcript.is_mock ? '<div class="small" style="color:#f59e0b;margin-bottom:8px">Warning: mock transcript — not real speech transcription. Clip scoring/subtitles are unreliable.</div>' : '<div class="small muted" style="margin-bottom:8px">Check clip warnings for transcript reliability (wrong-language/low-confidence audio may be marked unreliable).</div>'}
+      <div class="muted small">Transcript file: ${esc(transcript.json_path||'-')}</div>
+      <pre>${esc((transcript.text||'').slice(0,4000))}</pre>`:''}
   `;
 }
 $('loadAnalysisBtn').onclick = loadAnalysis;
@@ -283,6 +286,7 @@ async function showClip(id){
     </div>
     <h3>Why selected</h3>
     <p>${esc(c.explanation || meta.explanation || c.reason || '')}</p>
+    ${(meta.transcript_reliability && meta.transcript_reliability.is_reliable===false) ? `<div style="margin:8px 0;padding:10px;border:1px solid #f59e0b;border-radius:8px;color:#fbbf24"><b>Transcript reliability warning:</b> ${(meta.transcript_reliability.warnings||[]).map(esc).join(' ') || 'Unreliable transcript.'}</div>` : ''}
     <h3>Dimension scores (heuristic/AI-assisted, not virality truth)</h3>
     <table><thead><tr><th>Dimension</th><th>Score</th><th>Weight</th></tr></thead><tbody>
       ${Object.keys(bd).length ? Object.entries(bd).map(([k,v])=>`<tr><td>${esc(k.replaceAll('_',' '))}</td><td>${fmt(v,1)}</td><td>${fmt(weights[k]??'-',1)}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">No breakdown (older clip)</td></tr>'}

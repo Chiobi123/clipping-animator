@@ -104,13 +104,11 @@ def build_cues(segments: list[dict], max_words: int = 7, max_lines: int = 2, max
             # split in half
             mid = len(cur) // 2
             a = cur[:mid]; b = cur[mid:]
-            cues.append({"start": float(a[0]["start"]), "end": float(a[-1]["end"]), "text": _punctuate(" ".join(w["word"] for w in a))})
+            a_end = max(float(a[0]["start"]) + 0.3, float(a[-1]["end"]))
+            cues.append({"start": float(a[0]["start"]), "end": a_end, "text": _punctuate(" ".join(w["word"] for w in a))})
             cur = b
-            cur_start = b[0]["start"]
-            if cur:
-                cues.append({"start": float(cur[0]["start"]), "end": max(float(cur[-1]["end"]), float(cur[0]["start"]) + min_dur), "text": _punctuate(" ".join(w["word"] for w in cur))})
-            cur = []
-            cur_start = None
+            cur_start = float(b[0]["start"])
+            # continue accumulating remainder (don't force-flush with bad timing)
             return
         cues.append({"start": start, "end": end, "text": text})
         cur = []
@@ -131,18 +129,24 @@ def build_cues(segments: list[dict], max_words: int = 7, max_lines: int = 2, max
         elif too_many_words or too_long or long_enough:
             flush()
     flush()
-    # fix overlaps / tiny gaps
+    # fix overlaps / tiny gaps / long cues
     fixed = []
     for i, c in enumerate(cues):
         s = max(0.0, float(c["start"]))
         e = max(s + 0.3, float(c["end"]))
-        if fixed and s < fixed[-1]["end"]:
-            fixed[-1]["end"] = max(fixed[-1]["start"] + 0.3, s - 0.02)
-        if i < len(cues) - 1:
-            nxt = float(cues[i+1]["start"])
-            if e > nxt:
-                e = max(s + 0.3, nxt - 0.02)
-        fixed.append({"start": round(s, 3), "end": round(e, 3), "text": c["text"]})
+        text = _clean_text(c.get("text", ""))
+        # hard cap duration for readability
+        if e - s > 6.0:
+            e = s + 6.0
+        if fixed and s < fixed[-1]["end"] - 0.01:
+            fixed[-1]["end"] = round(max(fixed[-1]["start"] + 0.3, s - 0.03), 3)
+        fixed.append({"start": round(s, 3), "end": round(e, 3), "text": text})
+    # second pass overlap guard
+    for i in range(1, len(fixed)):
+        if fixed[i]["start"] < fixed[i-1]["end"]:
+            fixed[i]["start"] = round(fixed[i-1]["end"] + 0.02, 3)
+            if fixed[i]["end"] <= fixed[i]["start"]:
+                fixed[i]["end"] = round(fixed[i]["start"] + 0.5, 3)
     return fixed
 
 

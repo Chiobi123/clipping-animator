@@ -92,8 +92,14 @@ def run_pipeline(job_id: int, metrics: dict | None = None):
     _progress(job_id, 35, "transcribe", "Transcribing (faster-whisper CPU/int8; mock fallback if model unavailable)")
     with _stage_timer(metrics, "transcribe"):
         t = transcribe(audio_path, duration, settings.whisper_model, settings.whisper_device, settings.whisper_compute_type, allow_download=False, log=lambda m: log(job_id, "info", m))
+    reliability = t.get("reliability") or {}
     if t.get("is_mock"):
         log(job_id, "warn", f"Transcription fallback: MOCK used (configured_model={settings.whisper_model}, reason={t.get('fallback_reason','')})")
+    if reliability.get("warnings"):
+        for w in reliability["warnings"]:
+            log(job_id, "warn", f"Transcript reliability: {w}")
+    if not t.get("is_mock") and not reliability.get("is_reliable", True):
+        log(job_id, "warn", "Transcript marked UNRELIABLE. Transcript-dependent clip scoring/subtitles may be inaccurate. Visual/scene analysis still used where available.")
     t_dir = sub("transcripts") / f"video_{video['id']}"
     t_dir.mkdir(parents=True, exist_ok=True)
     json_path = t_dir / "transcript.json"
@@ -124,15 +130,16 @@ def run_pipeline(job_id: int, metrics: dict | None = None):
     _progress(job_id, 62, "select", f"Selecting clip candidates (preference={preference})")
 
     # Optional Ollama semantic hints (bounded, advisory). Never required.
-    # One call max (CPU-only 3B can take ~60-120s); skipped on mock transcripts.
+    # One call max (CPU-only 3B can take ~60-120s); skipped on mock/unreliable transcripts.
     semantic_hints = {}
     semantic_meta = {"available": False, "used": False, "reason": "", "model": settings.ollama_model}
+    transcript_unreliable = bool(t.get("is_mock")) or not bool((t.get("reliability") or {}).get("is_reliable", True))
     with _stage_timer(metrics, "semantic_hint"):
         try:
             avail, reason = ollama_available(settings.ollama_base_url, settings.ollama_model)
             semantic_meta["available"] = avail
             semantic_meta["reason"] = reason
-            if avail and not t.get("is_mock"):
+            if avail and not transcript_unreliable:
                 # pick the longest segment text (most context) for a single advisory hint
                 segs = [s for s in (t.get("segments") or []) if len((s.get("text") or "").strip()) >= 30]
                 pick = max(segs, key=lambda s: len((s.get("text") or "")), default=None)
@@ -144,14 +151,17 @@ def run_pipeline(job_id: int, metrics: dict | None = None):
                         semantic_meta["hint"] = hint
                 log(job_id, "info", f"Ollama semantic hint: {'used' if semantic_hints else 'none'} ({reason})")
             else:
-                log(job_id, "info", f"Ollama semantic hints skipped ({reason}; mock={bool(t.get('is_mock'))})")
+                why = reason
+                if transcript_unreliable: why = f"transcript unreliable/mock ({reason})"
+                log(job_id, "info", f"Ollama semantic hints skipped ({why})")
         except Exception as e:
             semantic_meta["error"] = str(e)[:200]
             log(job_id, "warn", f"Ollama semantic hints failed safely: {e}")
 
     with _stage_timer(metrics, "candidate_select"):
         result_pack = build_candidates(duration, scenes, t["segments"], settings.min_clip_seconds, settings.max_clip_seconds, settings.target_clip_seconds,
-                                       preference=preference, is_mock_transcript=bool(t.get("is_mock")), semantic_hints=semantic_hints, visual=visual)
+                                       preference=preference, is_mock_transcript=bool(t.get("is_mock")), semantic_hints=semantic_hints, visual=visual,
+                                       transcript_reliability=reliability)
     candidates = result_pack.get("candidates", [])
     excluded = result_pack.get("excluded", [])
     for exl in excluded:
@@ -180,10 +190,23 @@ def run_pipeline(job_id: int, metrics: dict | None = None):
                 except Exception as e:
                     log(job_id, "warn", f"Aspect render {aspect} failed for clip {i}: {e}")
 
+            # basic render sanity check (duration/streams)
+            try:
+                out_info = ffprobe_info(clip_path)
+                actual_d = float(out_info.get("duration_s") or 0)
+                expected_d = max(0.1, float(cand["end_s"]) - float(cand["start_s"]))
+                if actual_d <= 0 or not out_info.get("vcodec"):
+                    log(job_id, "warn", f"Clip {i} render sanity: missing/invalid output stream")
+                elif abs(actual_d - expected_d) > max(2.0, expected_d * 0.25):
+                    log(job_id, "warn", f"Clip {i} render duration drift: actual={actual_d:.2f}s expected~={expected_d:.2f}s (keyframe/copy can cause small drift)")
+            except Exception as e:
+                log(job_id, "warn", f"Clip {i} render sanity check failed: {e}")
+
             meta = generate_metadata(settings.ollama_base_url, settings.ollama_model, cand.get("text", ""), video["filename"], i)
             cand.update(meta)
             cand["preview_path"] = str(preview_path)
             cand["clip_path"] = str(clip_path)
+            cand["transcript_reliability"] = reliability
             handoff_dir = make_handoff_package(clip_dir, cand, video, t["segments"], visual=visual, preference=preference)
             cand["handoff_dir"] = str(handoff_dir)
             clip_srt = clip_dir / "subtitles.srt"
@@ -209,12 +232,13 @@ def run_pipeline(job_id: int, metrics: dict | None = None):
 
     result = {
         "clips": clip_rows,
-        "transcript": {"is_mock": t.get("is_mock"), "model": t.get("model"), "segments": len(t["segments"])},
+        "transcript": {"is_mock": t.get("is_mock"), "model": t.get("model"), "segments": len(t["segments"]), "reliability": reliability},
         "scenes": len(scenes),
         "visual": visual,
         "semantic": semantic_meta,
         "excluded": excluded,
         "preference": preference,
+        "warnings": (reliability.get("warnings") or []) if not reliability.get("is_reliable", True) else [],
     }
     if metrics is not None:
         metrics['stage_timings_s']['total_pipeline'] = round(_time.perf_counter() - t_total, 3)
