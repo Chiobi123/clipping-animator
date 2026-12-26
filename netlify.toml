@@ -1,0 +1,9 @@
+[build]
+  publish = "frontend"
+  command = ""
+
+# SPA fallback (existing files served first)
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

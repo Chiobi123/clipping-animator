@@ -1,6 +1,52 @@
 const $ = (id) => document.getElementById(id);
+const APP_CONFIG = window.APP_CONFIG || { API_BASE_URL: "", DEPLOYMENT_MODE: "local", ALLOW_REMOTE_API: false };
+const API_BASE = (APP_CONFIG.API_BASE_URL || "").replace(/\/$/, "");
+const apiUrl = (path) => {
+  if (!path) return API_BASE;
+  if (/^https?:\/\//i.test(path)) return path;
+  return API_BASE + (path.startsWith("/") ? path : "/" + path);
+};
+let backendConnected = false;
+
+async function checkBackend() {
+  try {
+    const r = await fetch(apiUrl('/api/system/health'), { method: 'GET' });
+    if (!r.ok) throw new Error('health ' + r.status);
+    backendConnected = true;
+    return true;
+  } catch (e) {
+    backendConnected = false;
+    return false;
+  }
+}
+
+function setDisconnectedUI() {
+  const badge = $('svcBadge');
+  if (badge) { badge.className = 'badge err'; badge.textContent = 'local engine disconnected'; }
+  const alert = $('storageAlert');
+  if (alert) {
+    alert.style.display = 'block';
+    alert.innerHTML = '<div class="panel-head"><h2>Local processing engine not connected</h2><span class="badge warn">disconnected</span></div>' +
+      '<div class="muted" style="line-height:1.6">This Netlify/static dashboard is UI-only. The processing backend (FastAPI/FFmpeg/Whisper/Ollama/DB/storage) runs on your local machine and is not exposed publicly. ' +
+      'No processing is available from this page until a secure local connection is configured.</div>' +
+      '<div class="muted small" style="margin-top:8px">Local mode: run the backend at http://127.0.0.1:8765 and open the local dashboard. Remote mode requires an approved secure connection architecture (not configured).</div>';
+  }
+  const ids = ['statCards','storageInfo','servicesInfo','recentJobs','videoList','jobsList','clipsList','analysisResult','historyList','approvalsList'];
+  ids.forEach(id => { const el=$(id); if(el && !el.innerHTML.trim()) el.innerHTML = '<div class="muted">Unavailable — local processing engine not connected.</div>'; });
+  // disable actions that would hit backend
+  document.querySelectorAll('button').forEach(b => {
+    const t=(b.textContent||'').toLowerCase();
+    if (['refresh','run synthetic demo','upload','import local path','download & ingest','generate synthetic & process','process','regenerate candidates (new job)','apply','load','approve','reject','cancel'].some(x=>t.includes(x))) {
+      b.disabled = true;
+      b.title = 'Disabled: local processing engine not connected';
+    }
+  });
+  const demo = document.getElementById('quickDemoBtn');
+  if (demo) demo.textContent = 'Demo (disconnected)';
+}
+
 const api = async (url, opts={}) => {
-  const res = await fetch(url, opts);
+  const res = await fetch(apiUrl(url), opts);
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('application/json') ? await res.json() : await res.text();
   if (!res.ok) throw new Error((data && data.detail) || (typeof data==='string'?data:JSON.stringify(data)));
@@ -22,14 +68,15 @@ function showTab(name){
   tabs.forEach(t=>{ $('tab-'+t).classList.toggle('active', t===name); });
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
   $('pageTitle').textContent = name.charAt(0).toUpperCase()+name.slice(1).replace('_',' ');
-  if(name==='overview') loadOverview();
-  if(name==='library') loadVideos();
-  if(name==='queue') loadJobs();
-  if(name==='analysis') loadAnalysisVideos();
-  if(name==='clips') loadClips();
-  if(name==='approval') loadApprovals();
-  if(name==='history') loadHistory();
-  if(name==='settings') loadSettings();
+  const run = async (fn) => { try { await fn(); } catch(e){ if(!backendConnected) setDisconnectedUI(); console.warn('UI load failed:', e.message); } };
+  if(name==='overview') run(loadOverview);
+  if(name==='library') run(loadVideos);
+  if(name==='queue') run(loadJobs);
+  if(name==='analysis') run(loadAnalysisVideos);
+  if(name==='clips') run(loadClips);
+  if(name==='approval') run(loadApprovals);
+  if(name==='history') run(loadHistory);
+  if(name==='settings') run(loadSettings);
 }
 document.querySelectorAll('.nav-item').forEach(b=>b.addEventListener('click', ()=>showTab(b.dataset.tab)));
 $('refreshBtn').onclick = ()=> showTab(document.querySelector('.nav-item.active').dataset.tab);
@@ -37,6 +84,7 @@ $('refreshBtn').onclick = ()=> showTab(document.querySelector('.nav-item.active'
 async function loadOverview(){
   try{
     const [ov, health, svc, jobs] = await Promise.all([api('/api/system/overview'), api('/api/system/health'), api('/api/system/services'), api('/api/jobs')]);
+    backendConnected = true;
     $('statCards').innerHTML = [
       ['Videos',ov.videos],['Jobs',ov.jobs],['Running',ov.jobs_running],['Queued',ov.jobs_queued],['Clips',ov.clips],['Approved',ov.approved]
     ].map(([l,v])=>`<div class="card"><div class="label">${l}</div><div class="value">${v}</div></div>`).join('');
@@ -61,7 +109,14 @@ async function loadOverview(){
     $('svcBadge').className = 'badge ' + (svc.ffmpeg.ok ? 'ok':'err');
     $('svcBadge').textContent = svc.ffmpeg.ok ? 'core services ok' : 'ffmpeg issue';
     $('recentJobs').innerHTML = jobsTable(jobs.slice(0,8));
-  }catch(e){ toast(e.message); }
+  }catch(e){
+    backendConnected = false;
+    setDisconnectedUI();
+    $('statCards').innerHTML = ['Videos','Jobs','Running','Queued','Clips','Approved'].map(l=>`<div class="card"><div class="label">${l}</div><div class="value">-</div></div>`).join('');
+    $('storageInfo').innerHTML = '<div class="muted">Unavailable — local processing engine not connected.</div>';
+    $('servicesInfo').innerHTML = '<div class="muted">Unavailable — local processing engine not connected.</div>';
+    $('recentJobs').innerHTML = '<div class="muted">No data. Connect local backend to view real jobs.</div>';
+  }
 }
 function kv(obj){ return Object.entries(obj).map(([k,v])=>`<div class="k">${esc(k)}</div><div>${esc(String(v??'-'))}</div>`).join(''); }
 function jobsTable(jobs){
@@ -179,7 +234,7 @@ async function loadClips(){
     const hook = c.hook_type || meta.hook_type || 'none';
     const weak = safeJson(c.weaknesses_json||'[]'); const weak2 = meta.weaknesses||weak;
     return `<div class="clip-card">
-      <video controls preload="metadata" src="/api/clips/${c.id}/preview"></video>
+      <video controls preload="metadata" src="${apiUrl(`/api/clips/${c.id}/preview`)}"></video>
       <div class="body">
         <div class="title">Clip #${c.id} - ${esc(c.video_filename||'')}</div>
         <div class="meta">Idx ${c.idx} | ${fmt(c.start_s,1)}s-${fmt(c.end_s,1)}s (${fmt(c.duration_s,1)}s) | score ${fmt(c.score,1)} | conf ${conf??'-'}<br>
@@ -189,7 +244,7 @@ async function loadClips(){
         <div class="small muted" style="margin-bottom:8px">${esc((c.explanation||meta.explanation||'').slice(0,140))}</div>
         <div class="actions">
           <button class="btn small-btn" onclick="showClip(${c.id})">Details / handoff</button>
-          <a class="btn small-btn ghost" href="/api/clips/${c.id}/download-source">Download source</a>
+          <a class="btn small-btn ghost" href="${apiUrl(`/api/clips/${c.id}/download-source`)}">Download source</a>
         </div>
       </div>
     </div>`;
@@ -206,7 +261,7 @@ async function showClip(id){
   $('clipDetailPanel').style.display='block';
   $('clipDetail').innerHTML = `
     <div class="grid2">
-      <div><video controls style="width:100%;border-radius:10px;background:#000" src="/api/clips/${c.id}/preview"></video></div>
+      <div><video controls style="width:100%;border-radius:10px;background:#000" src="${apiUrl(`/api/clips/${c.id}/preview`)}"></video></div>
       <div class="kv">${kv({
         'Clip ID':c.id,'Video':(c.video?.filename||c.video_id),'Window':`${fmt(c.start_s,2)}s - ${fmt(c.end_s,2)}s (${fmt(c.duration_s,2)}s)`,
         'Overall score (heuristic)':c.score,'Confidence (evidence, not quality)':(c.confidence ?? meta.confidence ?? '-'),
@@ -238,7 +293,7 @@ async function showClip(id){
     <pre>${esc(c.handoff_dir||'')}</pre>
     <div class="actions" style="margin:10px 0">
       <button class="btn small-btn" onclick="copyText(${JSON.stringify(c.handoff_dir||'')})">Copy handoff path</button>
-      <a class="btn small-btn ghost" href="/api/clips/${c.id}/download-source">Download clip source</a>
+      <a class="btn small-btn ghost" href="${apiUrl(`/api/clips/${c.id}/download-source`)}">Download clip source</a>
       <button class="btn small-btn ghost" onclick="loadHandoff(${c.id})">Load handoff details</button>
     </div>
     <div id="handoffDetails" class="muted small">Handoff details not loaded.</div>
