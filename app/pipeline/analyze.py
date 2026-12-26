@@ -22,7 +22,9 @@ def detect_scenes(video_path: Path, max_scenes: int = 50) -> list[dict]:
 
 
 def build_candidates(duration_s: float, scenes: list[dict], segments: list[dict], min_s: int, max_s: int, target_s: int,
-                     preference: str = "general", is_mock_transcript: bool = False, semantic_hints: dict | None = None, visual: dict | None = None) -> dict:
+                     preference: str = "general", is_mock_transcript: bool = False, semantic_hints: dict | None = None, visual: dict | None = None,
+                     transcript_reliability: dict | None = None) -> dict:
     """Return {candidates, excluded, preference, is_mock_transcript}. Backward-compatible caller can read ['candidates']."""
     return _build_candidates(duration_s, scenes, segments, min_s, max_s, target_s,
-                             preference=preference, is_mock_transcript=is_mock_transcript, semantic_hints=semantic_hints, visual=visual)
+                             preference=preference, is_mock_transcript=is_mock_transcript, semantic_hints=semantic_hints, visual=visual,
+                             transcript_reliability=transcript_reliability)

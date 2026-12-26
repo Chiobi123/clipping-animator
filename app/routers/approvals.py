@@ -88,13 +88,23 @@ def approve_clip(clip_id: int, export_id: int = Form(...), note: str = Form(""))
     if not exp: raise HTTPException(400, "Export not found for this clip")
     p = Path(exp["path"])
     if not p.exists(): raise HTTPException(400, "Export file missing")
+    # Hard QA gate: require QA report and block failed QA (manual review still required).
+    qa_path = p.with_suffix('.qa.json')
+    if not qa_path.exists():
+        raise HTTPException(400, "QA report missing. Run QA before approval.")
+    try:
+        qa_report = json.loads(qa_path.read_text(encoding='utf-8'))
+    except Exception:
+        raise HTTPException(400, "QA report unreadable. Re-run QA before approval.")
+    if not qa_report.get("ok", False):
+        raise HTTPException(400, f"QA failed: {'; '.join(qa_report.get('errors') or ['see QA report'])}. Fix/re-export before approval.")
     stat = p.stat(); digest = sha256_file(p)
     # store current fingerprint
     ex("UPDATE exports SET size_bytes=?, sha256=?, mtime_ns=? WHERE id=?", (stat.st_size, digest, stat.st_mtime_ns, export_id))
     ex("INSERT INTO approvals(clip_id,export_id,decision,note,approved_render_hash,approved_render_mtime_ns,created_at) VALUES (?,?,?,?,?,?,?)",
        (clip_id, export_id, "approved", note, digest, stat.st_mtime_ns, now()))
     ex("UPDATE clips SET status=? WHERE id=?", ("approved", clip_id))
-    return {"ok": True, "status": "approved"}
+    return {"ok": True, "status": "approved", "qa_summary": qa_report.get("summary")}
 
 @router.post("/api/clips/{clip_id}/reject")
 def reject_clip(clip_id: int, note: str = Form("")):
