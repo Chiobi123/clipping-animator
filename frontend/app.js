@@ -23,6 +23,8 @@ async function checkBackend() {
 function setDisconnectedUI() {
   const badge = $('svcBadge');
   if (badge) { badge.className = 'badge err'; badge.textContent = 'local engine disconnected'; }
+  const sub = $('pageSub');
+  if (sub) sub.textContent = 'Static dashboard (Netlify) — local processing engine not connected. Processing runs on your local machine only.';
   const alert = $('storageAlert');
   if (alert) {
     alert.style.display = 'block';
@@ -46,9 +48,18 @@ function setDisconnectedUI() {
 }
 
 const api = async (url, opts={}) => {
-  const res = await fetch(apiUrl(url), opts);
+  const target = apiUrl(url);
+  // Static-hosted dashboard with no configured backend: fail fast, never hit SPA fallback.
+  if (APP_CONFIG.DEPLOYMENT_MODE === 'static' && !API_BASE) {
+    throw new Error('Local processing engine not connected (static dashboard mode).');
+  }
+  const res = await fetch(target, opts);
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('application/json') ? await res.json() : await res.text();
+  // Netlify SPA redirect can return index.html (200) for /api/* when no backend is connected.
+  if (typeof data === 'string' && /^\s*<!doctype html/i.test(data)) {
+    throw new Error('Local processing engine not connected (received frontend HTML instead of API response).');
+  }
   if (!res.ok) throw new Error((data && data.detail) || (typeof data==='string'?data:JSON.stringify(data)));
   return data;
 };
@@ -364,4 +375,48 @@ async function loadApprovals(){
   const rows = await api('/api/approvals');
   if(!rows.length){ $('approvalList').innerHTML='<div class="muted">No approval records yet.</div>'; return; }
   $('approvalList').innerHTML = `<table><thead><tr><th>ID</th><th>Clip</th><th>Video</th><th>Decision</th><th>Export</th><th>Note</th><th>When</th></tr></thead><tbody>
-    ${rows.map(r=>`<tr><td>$
+    ${rows.map(r=>`<tr><td>${r.id}</td><td>#${esc(r.clip_id)}</td><td>${esc(r.video_filename||r.video_id||'-')}</td><td>${badge(r.decision)}</td><td>${esc(r.export_id||'-')}</td><td class="small">${esc(r.note||'')}</td><td class="small">${esc(r.created_at||'-')}</td></tr>`).join('')}
+  </tbody></table>`;
+}
+
+async function loadHistory(){
+  const jobs = await api('/api/jobs');
+  if(!jobs.length){ $('historyList').innerHTML='<div class="muted">No processing history yet.</div>'; return; }
+  $('historyList').innerHTML = jobsTable(jobs);
+}
+
+async function loadSettings(){
+  try{
+    const health = await api('/api/system/health');
+    const s = health.settings || {};
+    $('settingsInfo').innerHTML = kv({
+      'Storage root': s.storage_root,
+      'DB path': s.db_path,
+      'Whisper model': s.whisper_model,
+      'Whisper device': s.whisper_device,
+      'Compute type': s.whisper_compute_type,
+      'Min free GB (real jobs)': s.min_free_gb_real ?? s.min_free_gb ?? '-',
+      'Ollama URL': s.ollama_url || '-',
+      'n8n URL': s.n8n_url || '-',
+    });
+  }catch(e){
+    $('settingsInfo').innerHTML = '<div class="muted">Settings unavailable — local processing engine not connected.</div>';
+  }
+}
+
+function initDashboard(){
+  // On static hosting with no configured backend, show disconnected state immediately.
+  if (APP_CONFIG.DEPLOYMENT_MODE === 'static' && !API_BASE) {
+    backendConnected = false;
+    setDisconnectedUI();
+    $('statCards').innerHTML = ['Videos','Jobs','Running','Queued','Clips','Approved'].map(l=>`<div class="card"><div class="label">${l}</div><div class="value">-</div></div>`).join('');
+    $('storageInfo').innerHTML = '<div class="muted">Unavailable — local processing engine not connected.</div>';
+    $('servicesInfo').innerHTML = '<div class="muted">Unavailable — local processing engine not connected.</div>';
+    $('recentJobs').innerHTML = '<div class="muted">No data. Connect local backend to view real jobs.</div>';
+    $('settingsInfo').innerHTML = '<div class="muted">Settings unavailable — local processing engine not connected.</div>';
+    return;
+  }
+  showTab('overview');
+}
+
+initDashboard();
