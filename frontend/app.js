@@ -313,6 +313,14 @@ async function showClip(id){
       <button class="btn small-btn ghost" onclick="loadHandoff(${c.id})">Load handoff details</button>
     </div>
     <div id="handoffDetails" class="muted small">Handoff details not loaded.</div>
+    <h3>Adjust / regenerate clip</h3>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0">
+      <label class="small">Start (s) <input id="adjStart" type="number" step="0.1" value="${esc(c.start_s)}" style="width:110px"></label>
+      <label class="small">End (s) <input id="adjEnd" type="number" step="0.1" value="${esc(c.end_s)}" style="width:110px"></label>
+      <button class="btn small-btn" onclick="rerenderClip(${c.id})">Re-render adjusted clip</button>
+      <button class="btn small-btn ghost" onclick="regenerateVideo(${c.video_id})">Regenerate candidates (new job)</button>
+    </div>
+    <div id="adjMsg" class="small muted"></div>
     <h3>Exports / final renders</h3>
     ${(c.exports&&c.exports.length)?`<table><thead><tr><th>ID</th><th>Path</th><th>Size</th><th>SHA256</th><th>Imported</th><th>QA / Approve</th></tr></thead><tbody>
       ${c.exports.map(e=>`<tr><td>${e.id}</td><td class="small">${esc(e.path)}</td><td>${e.size_bytes||'-'}</td><td class="small">${esc((e.sha256||'').slice(0,16))}...</td><td class="small">${esc(e.imported_at||'')}</td><td><button class="btn small-btn" onclick="runQA(${e.id}, ${c.id})">Run QA</button> <button class="btn small-btn" onclick="prefillApprove(${c.id},${e.id})">Use for approval</button></td></tr>`).join('')}
@@ -344,6 +352,25 @@ async function runQA(exportId, clipId){
     $('qaResult').innerHTML = `<div><b>QA ${esc(r.summary||'')}</b> (ok=${r.ok})</div><ul>${checks}</ul><div class="muted">Warnings: ${esc((r.warnings||[]).join(' | ')||'none')}</div><div class="muted">Errors: ${esc((r.errors||[]).join(' | ')||'none')}</div>`;
     toast('QA complete: '+(r.summary||''));
   }catch(e){ $('qaResult').textContent='QA failed: '+e.message; }
+}
+async function rerenderClip(id){
+  const start_s = $('adjStart').value, end_s = $('adjEnd').value;
+  $('adjMsg').textContent = 'Re-rendering clip...';
+  try{
+    const fd = new FormData(); fd.append('start_s', start_s); fd.append('end_s', end_s);
+    const r = await api(`/api/clips/${id}/rerender`, {method:'POST', body:fd});
+    $('adjMsg').textContent = `Re-rendered clip ${r.clip_id}: ${r.start_s}s - ${r.end_s}s`;
+    toast('Clip re-rendered');
+    await showClip(id); await loadClips();
+  }catch(e){ $('adjMsg').textContent = 'Error: '+e.message; }
+}
+async function regenerateVideo(videoId){
+  if(!confirm('Start a new processing job for this video? Existing clips remain.')) return;
+  try{
+    const r = await api(`/api/videos/${videoId}/process`, {method:'POST'});
+    toast('New job queued: '+(r.job_id||''));
+    showTab('queue'); loadJobs();
+  }catch(e){ toast('Error: '+e.message); }
 }
 function prefillApprove(clipId, exportId){ $('approveClipId').value=clipId; $('approveExportId').value=exportId; showTab('approval'); toast('Prefilled approval form'); }
 $('closeClipDetail').onclick = ()=> $('clipDetailPanel').style.display='none';

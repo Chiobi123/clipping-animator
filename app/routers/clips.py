@@ -93,3 +93,61 @@ def clip_handoff(clip_id: int):
         "edit_instructions": read("edit_instructions.md"),
     }
 
+@router.post("/api/clips/{clip_id}/rerender")
+def rerender_clip(clip_id: int, start_s: float = Form(...), end_s: float = Form(...)):
+    # Re-render one clip with adjusted boundaries (no full re-analysis).
+    from ..pipeline.ffmpeg import ffprobe_info, cut_clip, make_preview
+    from ..pipeline.subtitles import build_cues, write_srt
+    from ..pipeline.handoff import make_handoff_package
+    from ..db import ex
+    c = q1("SELECT * FROM clips WHERE id=?", (clip_id,))
+    if not c: raise HTTPException(404, "Clip not found")
+    v = q1("SELECT * FROM videos WHERE id=?", (c["video_id"],))
+    if not v: raise HTTPException(404, "Video not found")
+    src = Path(v["source_path"])
+    if not src.exists(): raise HTTPException(400, "Source video missing")
+    dur = float(v.get("duration_s") or ffprobe_info(src).get("duration_s") or 0)
+    start_s = max(0.0, min(float(start_s), dur))
+    end_s = max(start_s + 1.0, min(float(end_s), dur))
+    if end_s - start_s > 180: raise HTTPException(400, "Clip too long (max 180s)")
+    clip_dir = Path(c.get("preview_path") or "").parent
+    if not str(clip_dir) or str(clip_dir) == '.':
+        from ..services.storage import sub
+        clip_dir = sub("generated_clips") / f"video_{v['id']}" / f"clip_{int(c.get('idx') or 1):02d}"
+    clip_dir.mkdir(parents=True, exist_ok=True)
+    clip_path = clip_dir / "clip_source.mp4"
+    preview_path = clip_dir / "preview.mp4"
+    cut_clip(src, clip_path, start_s, end_s, aspect="source")
+    make_preview(clip_path, preview_path)
+    for aspect, name in [("9:16","vertical_9x16.mp4"),("1:1","square_1x1.mp4"),("16:9","landscape_16x9.mp4")]:
+        try: cut_clip(src, clip_dir / name, start_s, end_s, aspect=aspect)
+        except Exception: pass
+    segs = []
+    tr = q1("SELECT * FROM transcripts WHERE video_id=? ORDER BY id DESC LIMIT 1", (v["id"],))
+    if tr and tr.get("json_path") and Path(tr["json_path"]).exists():
+        try:
+            tdata = json.loads(Path(tr["json_path"]).read_text(encoding="utf-8"))
+            segs = tdata.get("segments", [])
+        except Exception: segs = []
+    clip_segs = []
+    for seg in segs:
+        s = float(seg.get("start", 0)); e = float(seg.get("end", 0))
+        if e < start_s or s > end_s: continue
+        clip_segs.append({"start": max(0.0, s-start_s), "end": max(0.1, min(end_s,e)-start_s), "text": seg.get("text",""), "words": [
+            {"start": max(0.0, float(w.get("start",0))-start_s), "end": max(0.05, float(w.get("end",0))-start_s), "word": w.get("word","")}
+            for w in (seg.get("words") or []) if float(w.get("end",0)) >= start_s and float(w.get("start",0)) <= end_s
+        ]})
+    if not clip_segs:
+        clip_segs = [{"start":0.0,"end":max(0.1,end_s-start_s),"text":(c.get("transcript_excerpt") or "Clip segment"),"words":[]}]
+    cues = build_cues(clip_segs)
+    clip_srt = clip_dir / "subtitles.srt"
+    write_srt(cues, clip_srt)
+    meta = {}
+    try: meta = json.loads(c.get("meta_json") or "{}")
+    except Exception: meta = {}
+    meta.update({"start_s":start_s,"end_s":end_s,"duration_s":round(end_s-start_s,3),"adjusted":True})
+    handoff_dir = make_handoff_package(clip_dir, {**c, **meta, "start_s":start_s, "end_s":end_s, "duration_s":round(end_s-start_s,3), "preview_path":str(preview_path)}, v, segs, visual=None, preference=(meta.get("preference") or "general"))
+    ex("UPDATE clips SET start_s=?,end_s=?,duration_s=?,preview_path=?,srt_path=?,handoff_dir=?,meta_json=?,status=? WHERE id=?",
+       (start_s,end_s,round(end_s-start_s,3),str(preview_path),str(clip_srt),str(handoff_dir),json.dumps(meta,ensure_ascii=False),"generated", clip_id))
+    return {"ok": True, "clip_id": clip_id, "start_s": start_s, "end_s": end_s, "duration_s": round(end_s-start_s,3), "handoff_dir": str(handoff_dir)}
+

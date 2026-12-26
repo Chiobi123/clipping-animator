@@ -59,10 +59,13 @@ async def import_final(clip_id: int, file: UploadFile = File(...), note: str = F
 
 @router.post("/api/clips/{clip_id}/import-final-path")
 def import_final_path(clip_id: int, path: str = Form(...), note: str = Form("")):
-    # allow importing a file that is already on disk (e.g. CapCut export saved to approved folder)
+    # allow importing a file that is already on disk (must be within allowed storage roots)
     clip = q1("SELECT * FROM clips WHERE id=?", (clip_id,))
     if not clip: raise HTTPException(404, "Clip not found")
-    src = Path(path)
+    src = Path(path).resolve()
+    from ..services.storage import allowed_roots
+    if not any(str(src).lower().startswith(str(r).lower()) for r in allowed_roots()):
+        raise HTTPException(403, "Path outside allowed storage roots")
     if not src.exists() or not src.is_file():
         raise HTTPException(400, "File not found")
     # copy into approved storage

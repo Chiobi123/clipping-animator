@@ -302,6 +302,20 @@ After P1, proceed to **P2 (review/correction loop)**, then **P3 (approval harden
 
 ---
 
+## 12) Execution status update (2026-12-26)
+
+| Milestone | Status | Actual result |
+|---|---|---|
+| P1 Truthful processing & quality gates | Implemented | Reliability heuristics/warnings, unreliable-transcript scoring cap, subtitle overlap hardening, render sanity checks, UI warnings. Tests passing. |
+| P2 Intelligent clipping engine | Partial increment | Existing heuristic engine retained; reliability-aware selection added. No new semantic model/diarization. |
+| P3 Editing & customisation | Partial increment | Added single-clip rerender (adjust boundaries) API+UI and regenerate-new-job action. No full subtitle editor/style picker/version compare UI. |
+| P4 Export & QA | Partial increment | Existing QA retained; import-final-path constrained to allowed roots; sanity checks added. QA not hard-blocking. |
+| P5 Complete workflow | Partial increment | Core local workflow connected (ingest→process→preview/adjust/rerender→import final→QA→approve/reject). Real supported-language E2E validation not run in this pass. |
+
+**Honest completion state:** initial usable product is **not fully complete**. Core technical workflow is present, but P4 real supported-language validation and some P3 editing controls remain incomplete.
+
+---
+
 ## Evidence references
 
 - Pipeline: `app/services/pipeline.py`, `app/pipeline/*`, `app/pipeline/intelligence/*`
