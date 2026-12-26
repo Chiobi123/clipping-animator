@@ -1,0 +1,287 @@
+{
+  "model": "base.en",
+  "device": "cpu",
+  "compute_type": "int8",
+  "local_files_only": true,
+  "language": "en",
+  "language_probability": 1.0,
+  "duration": 20.292,
+  "load_s": 4.75,
+  "transcribe_s": 15.07,
+  "segment_count": 7,
+  "word_count": 37,
+  "text": "Welcome to this test. How can you learn faster? The key is to practice every day. First, focus on one small skill. Second, get feedback quickly. This simple habit can change your results. Thank you for watching.",
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 1.12,
+      "text": "Welcome to this test.",
+      "words": [
+        {
+          "start": 0.0,
+          "end": 0.28,
+          "word": " Welcome",
+          "prob": 0.878
+        },
+        {
+          "start": 0.28,
+          "end": 0.66,
+          "word": " to",
+          "prob": 0.991
+        },
+        {
+          "start": 0.66,
+          "end": 0.84,
+          "word": " this",
+          "prob": 0.997
+        },
+        {
+          "start": 0.84,
+          "end": 1.12,
+          "word": " test.",
+          "prob": 0.965
+        }
+      ]
+    },
+    {
+      "start": 2.24,
+      "end": 3.48,
+      "text": "How can you learn faster?",
+      "words": [
+        {
+          "start": 2.24,
+          "end": 2.52,
+          "word": " How",
+          "prob": 0.948
+        },
+        {
+          "start": 2.52,
+          "end": 2.74,
+          "word": " can",
+          "prob": 0.982
+        },
+        {
+          "start": 2.74,
+          "end": 2.92,
+          "word": " you",
+          "prob": 0.997
+        },
+        {
+          "start": 2.92,
+          "end": 3.1,
+          "word": " learn",
+          "prob": 0.996
+        },
+        {
+          "start": 3.1,
+          "end": 3.48,
+          "word": " faster?",
+          "prob": 0.98
+        }
+      ]
+    },
+    {
+      "start": 4.8,
+      "end": 6.58,
+      "text": "The key is to practice every day.",
+      "words": [
+        {
+          "start": 4.8,
+          "end": 4.88,
+          "word": " The",
+          "prob": 0.979
+        },
+        {
+          "start": 4.88,
+          "end": 5.06,
+          "word": " key",
+          "prob": 0.99
+        },
+        {
+          "start": 5.06,
+          "end": 5.34,
+          "word": " is",
+          "prob": 0.998
+        },
+        {
+          "start": 5.34,
+          "end": 5.5,
+          "word": " to",
+          "prob": 0.999
+        },
+        {
+          "start": 5.5,
+          "end": 5.74,
+          "word": " practice",
+          "prob": 0.982
+        },
+        {
+          "start": 5.74,
+          "end": 6.22,
+          "word": " every",
+          "prob": 0.817
+        },
+        {
+          "start": 6.22,
+          "end": 6.58,
+          "word": " day.",
+          "prob": 1.0
+        }
+      ]
+    },
+    {
+      "start": 7.36,
+      "end": 10.24,
+      "text": "First, focus on one small skill.",
+      "words": [
+        {
+          "start": 7.36,
+          "end": 7.94,
+          "word": " First,",
+          "prob": 0.937
+        },
+        {
+          "start": 8.58,
+          "end": 8.94,
+          "word": " focus",
+          "prob": 0.979
+        },
+        {
+          "start": 8.94,
+          "end": 9.24,
+          "word": " on",
+          "prob": 0.999
+        },
+        {
+          "start": 9.24,
+          "end": 9.44,
+          "word": " one",
+          "prob": 0.974
+        },
+        {
+          "start": 9.44,
+          "end": 9.72,
+          "word": " small",
+          "prob": 0.995
+        },
+        {
+          "start": 9.72,
+          "end": 10.24,
+          "word": " skill.",
+          "prob": 0.981
+        }
+      ]
+    },
+    {
+      "start": 11.2,
+      "end": 13.46,
+      "text": "Second, get feedback quickly.",
+      "words": [
+        {
+          "start": 11.2,
+          "end": 11.78,
+          "word": " Second,",
+          "prob": 0.983
+        },
+        {
+          "start": 12.4,
+          "end": 12.6,
+          "word": " get",
+          "prob": 0.957
+        },
+        {
+          "start": 12.6,
+          "end": 12.84,
+          "word": " feedback",
+          "prob": 0.997
+        },
+        {
+          "start": 12.84,
+          "end": 13.46,
+          "word": " quickly.",
+          "prob": 0.997
+        }
+      ]
+    },
+    {
+      "start": 14.72,
+      "end": 16.76,
+      "text": "This simple habit can change your results.",
+      "words": [
+        {
+          "start": 14.72,
+          "end": 14.84,
+          "word": " This",
+          "prob": 0.994
+        },
+        {
+          "start": 14.84,
+          "end": 15.1,
+          "word": " simple",
+          "prob": 0.997
+        },
+        {
+          "start": 15.1,
+          "end": 15.52,
+          "word": " habit",
+          "prob": 1.0
+        },
+        {
+          "start": 15.52,
+          "end": 15.84,
+          "word": " can",
+          "prob": 1.0
+        },
+        {
+          "start": 15.84,
+          "end": 16.06,
+          "word": " change",
+          "prob": 0.999
+        },
+        {
+          "start": 16.06,
+          "end": 16.44,
+          "word": " your",
+          "prob": 0.999
+        },
+        {
+          "start": 16.44,
+          "end": 16.76,
+          "word": " results.",
+          "prob": 0.999
+        }
+      ]
+    },
+    {
+      "start": 18.18,
+      "end": 19.2,
+      "text": "Thank you for watching.",
+      "words": [
+        {
+          "start": 18.18,
+          "end": 18.3,
+          "word": " Thank",
+          "prob": 0.987
+        },
+        {
+          "start": 18.3,
+          "end": 18.54,
+          "word": " you",
+          "prob": 0.973
+        },
+        {
+          "start": 18.54,
+          "end": 18.78,
+          "word": " for",
+          "prob": 0.998
+        },
+        {
+          "start": 18.78,
+          "end": 19.2,
+          "word": " watching.",
+          "prob": 0.999
+        }
+      ]
+    }
+  ]
+}

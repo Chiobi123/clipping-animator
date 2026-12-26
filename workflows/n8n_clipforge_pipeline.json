@@ -1,0 +1,51 @@
+{
+  "name": "ClipForge - Local Pipeline (Proposal)",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [260, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/api/videos/synthetic",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            { "name": "duration", "value": "24" },
+            { "name": "auto_process", "value": "true" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "create-synthetic",
+      "name": "Create Synthetic Demo Job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 300]
+    },
+    {
+      "parameters": {
+        "url": "=http://127.0.0.1:8765/api/jobs/{{$json.job_id}}",
+        "options": {}
+      },
+      "id": "check-job",
+      "name": "Check Job Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": { "main": [[{ "node": "Create Synthetic Demo Job", "type": "main", "index": 0 }]] },
+    "Create Synthetic Demo Job": { "main": [[{ "node": "Check Job Status", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": { "note": "Proposal only. Do not import/activate without owner approval. App must work without n8n." }
+}

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Video Clipping System</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="logo">CF</div>
+        <div>
+          <div class="brand-title">ClipForge</div>
+          <div class="brand-sub">AI Video Clipping System</div>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <button data-tab="overview" class="nav-item active">Overview</button>
+        <button data-tab="library" class="nav-item">Video library</button>
+        <button data-tab="ingest" class="nav-item">Upload / URL</button>
+        <button data-tab="queue" class="nav-item">Processing queue</button>
+        <button data-tab="analysis" class="nav-item">Analysis results</button>
+        <button data-tab="clips" class="nav-item">Generated clips</button>
+        <button data-tab="approval" class="nav-item">Review & approval</button>
+        <button data-tab="history" class="nav-item">History</button>
+        <button data-tab="settings" class="nav-item">Settings</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="muted small">Local MVP - human approval required</div>
+        <div id="svcBadge" class="badge warn">checking services...</div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">Overview</h1>
+          <div id="pageSub" class="muted">Local processing pipeline - CapCut finishing - approval-gated</div>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn ghost" id="refreshBtn">Refresh</button>
+          <button class="btn primary" id="quickDemoBtn">Run synthetic demo</button>
+        </div>
+      </header>
+
+      <section id="tab-overview" class="tab active">
+        <div id="storageAlert" class="panel" style="display:none;border-color:#6a5a2a;background:#2a2414"></div>
+        <div class="cards" id="statCards"></div>
+        <div class="grid2">
+          <div class="panel">
+            <div class="panel-head"><h2>Storage & system</h2><span id="storageBadge" class="badge">-</span></div>
+            <div id="storageInfo" class="kv"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>Services</h2></div>
+            <div id="servicesInfo" class="kv"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Recent jobs</h2></div>
+          <div id="recentJobs"></div>
+        </div>
+      </section>
+
+      <section id="tab-library" class="tab">
+        <div class="panel">
+          <div class="panel-head"><h2>Video library</h2><div class="muted small">Originals are never modified.</div></div>
+          <div id="videoList" class="list"></div>
+        </div>
+      </section>
+
+      <section id="tab-ingest" class="tab">
+        <div class="grid2">
+          <div class="panel">
+            <div class="panel-head"><h2>Upload video</h2></div>
+            <form id="uploadForm" class="form">
+              <input type="file" id="uploadFile" accept="video/*" required />
+              <label>Clipping preference
+  <select id="uploadPref"><option value="general">General</option><option value="educational">Educational</option><option value="motivational">Motivational</option><option value="entertainment">Entertainment</option><option value="storytelling">Storytelling</option><option value="podcast">Podcast</option><option value="interview">Interview</option><option value="documentary">Documentary</option><option value="business">Business</option></select>
+</label>
+<label class="check"><input type="checkbox" id="uploadAuto" checked /> Auto-process after upload</label>
+              <button class="btn primary" type="submit">Upload</button>
+              <div class="muted small">Real-video uploads blocked when free disk is below configured minimum.</div>
+            </form>
+            <div id="uploadMsg" class="msg"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>Local path / URL</h2></div>
+            <form id="localForm" class="form">
+              <label>Local file path<input type="text" id="localPath" placeholder="C:\path\to\video.mp4" /></label>
+              <button class="btn" type="submit">Import local path</button>
+            </form>
+            <form id="urlForm" class="form" style="margin-top:12px">
+              <label>Video URL (yt-dlp)<input type="text" id="urlInput" placeholder="https://..." /></label>
+              <button class="btn" type="submit">Download & ingest</button>
+            </form>
+            <div id="ingestMsg" class="msg"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Synthetic test video</h2><span class="badge ok">safe test</span></div>
+          <p class="muted">Generates a small local demo video (no external download). Use this for pipeline testing.</p>
+          <div class="row">
+            <label>Duration (s) <input type="number" id="syntheticDur" value="24" min="10" max="60" style="width:100px"/></label>
+            <label>Preference <select id="syntheticPref"><option value="general">General</option><option value="educational">Educational</option><option value="motivational">Motivational</option><option value="entertainment">Entertainment</option><option value="storytelling">Storytelling</option><option value="podcast">Podcast</option><option value="interview">Interview</option><option value="documentary">Documentary</option><option value="business">Business</option></select></label>
+            <button class="btn primary" id="syntheticBtn">Generate synthetic & process</button>
+          </div>
+          <div id="syntheticMsg" class="msg"></div>
+        </div>
+      </section>
+      <section id="tab-queue" class="tab">
+        <div class="panel">
+          <div class="panel-head"><h2>Processing queue</h2><div class="muted small">One heavy job at a time.</div></div>
+          <div id="jobsList"></div>
+        </div>
+      </section>
+
+      <section id="tab-analysis" class="tab">
+        <div class="panel">
+          <div class="panel-head"><h2>Analysis results</h2></div>
+          <div class="row">
+            <select id="analysisVideoSelect"></select>
+            <button class="btn" id="loadAnalysisBtn">Load</button>
+          </div>
+          <div id="analysisResult" class="muted">Select a processed video.</div>
+        </div>
+      </section>
+
+      <section id="tab-clips" class="tab">
+        <div class="panel">
+          <div class="panel-head"><h2>Generated clips</h2><div class="muted small">Preview pre-processed clips and prepare CapCut handoff.</div></div>
+          <div class="row" style="margin-bottom:12px">
+            <label>Sort <select id="clipSort"><option value="score">Highest score</option><option value="hook">Hook strength</option><option value="info">Information value</option><option value="story">Storytelling</option><option value="duration">Duration</option><option value="newest">Newest</option></select></label>
+            <label>Preference <select id="clipPrefFilter"><option value="">All</option><option value="general">General</option><option value="educational">Educational</option><option value="motivational">Motivational</option><option value="entertainment">Entertainment</option><option value="storytelling">Storytelling</option><option value="podcast">Podcast</option><option value="interview">Interview</option><option value="documentary">Documentary</option><option value="business">Business</option></select></label>
+            <label>Min score <input type="number" id="clipMinScore" value="0" min="0" max="100" style="width:90px"/></label>
+            <button class="btn" id="applyClipFilter">Apply</button>
+          </div>
+          <div id="clipsList" class="clips-grid"></div>
+        </div>
+        <div class="panel" id="clipDetailPanel" style="display:none">
+          <div class="panel-head"><h2>Clip detail</h2><button class="btn ghost" id="closeClipDetail">Close</button></div>
+          <div id="clipDetail"></div>
+        </div>
+      </section>
+
+      <section id="tab-approval" class="tab">
+        <div class="grid2">
+          <div class="panel">
+            <div class="panel-head"><h2>Import final CapCut export</h2></div>
+            <form id="importFinalForm" class="form">
+              <label>Clip ID <input type="number" id="importClipId" required /></label>
+              <label>Final render file <input type="file" id="importFile" accept="video/*" required /></label>
+              <label>Note <input type="text" id="importNote" placeholder="Optional note" /></label>
+              <button class="btn primary" type="submit">Import final export</button>
+            </form>
+            <div id="importMsg" class="msg"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>Approval actions</h2></div>
+            <div class="form">
+              <label>Clip ID <input type="number" id="approveClipId" required /></label>
+              <label>Export ID <input type="number" id="approveExportId" required /></label>
+              <label>Note <input type="text" id="approveNote" placeholder="Optional note" /></label>
+              <div class="row">
+                <button class="btn primary" id="approveBtn" type="button">Approve</button>
+                <button class="btn danger" id="rejectBtn" type="button">Reject</button>
+                <button class="btn" id="checkApprovalBtn" type="button">Check status</button>
+              </div>
+            </div>
+            <div id="approveMsg" class="msg"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Approval records</h2></div>
+          <div id="approvalList"></div>
+        </div>
+      </section>
+
+      <section id="tab-history" class="tab">
+        <div class="panel">
+          <div class="panel-head"><h2>Processing history / logs</h2></div>
+          <div id="historyList"></div>
+        </div>
+      </section>
+
+      <section id="tab-settings" class="tab">
+        <div class="panel">
+          <div class="panel-head"><h2>Settings (read-only in MVP)</h2></div>
+          <div id="settingsInfo" class="kv"></div>
+          <p class="muted small">Configure via <code>configuration/.env</code> (see <code>.env.example</code>). No secrets are shown. Storage root can point to an external drive.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

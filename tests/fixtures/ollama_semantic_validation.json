@@ -1,0 +1,17 @@
+{
+  "available": true,
+  "reason": "ok",
+  "model": "llama3.2:3b",
+  "case": "question_advice",
+  "time_s": 69.7,
+  "hint": {
+    "hook_strength": 8,
+    "information_value": 6,
+    "emotional_value": 9,
+    "storytelling": 7,
+    "context_completeness": 5,
+    "standalone_value": 4
+  },
+  "text": "How can you learn faster? The key is to practice every day. First focus on one small skill. Second get feedback quickly. This simple habit can change your results.",
+  "quality_note": "JSON valid and conservative; adjustments plausible for advice/how-to excerpt (not independently verified as ground truth)."
+}

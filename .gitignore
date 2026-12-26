@@ -1,0 +1,63 @@
+# === Secrets / env (never commit) ===
+.env
+.env.local
+.env.*.local
+configuration/.env
+configuration/.env.local
+configuration/.env.*.local
+configuration/secrets*
+configuration/*.local.*
+**/credentials*.json
+**/*token*.json
+**/*secret*.json
+**/*secret*.txt
+
+# Keep templates
+!configuration/.env.example
+!.env.example
+
+# === Runtime data / media (never commit) ===
+storage/
+database/*.db
+database/*.db-wal
+database/*.db-shm
+database/*.sqlite
+database/*.sqlite3
+
+# === Logs / temp ===
+logs/
+*.log
+tmp/
+temp/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# === AI models / caches (large/local) ===
+models/
+.cache/
+huggingface/
+.cache/huggingface/
+
+# === OS / editor ===
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# === Backups / local archives ===
+*_backup*/
+*.bak
+
+# === Test-generated media artifacts (keep small documented fixtures like controlled_speech.wav) ===
+tests/fixtures/m5_sim_final.mp4
+
