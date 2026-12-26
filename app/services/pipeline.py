@@ -1,5 +1,7 @@
 from __future__ import annotations
 import json
+import time as _time
+from contextlib import contextmanager
 from pathlib import Path
 from ..db import q1, ex, exmany, now, log, get_setting
 from ..config import settings
@@ -11,6 +13,15 @@ from ..pipeline.metadata import generate_metadata
 from ..pipeline.handoff import make_handoff_package
 from ..pipeline.visual import analyze_visual
 from ..pipeline.intelligence.ollama_semantic import semantic_hint, ollama_available
+
+@contextmanager
+def _stage_timer(metrics: dict | None, name: str):
+    t0 = _time.perf_counter()
+    try:
+        yield
+    finally:
+        if metrics is not None:
+            metrics.setdefault('stage_timings_s', {})[name] = round(_time.perf_counter() - t0, 3)
 
 
 class Cancelled(Exception):
@@ -44,7 +55,11 @@ def _progress(job_id: int, progress: float, stage: str, message: str):
     log(job_id, "info", f"[{stage}] {message}")
 
 
-def run_pipeline(job_id: int):
+def run_pipeline(job_id: int, metrics: dict | None = None):
+    t_total = _time.perf_counter()
+    if metrics is not None:
+        metrics.setdefault('stage_timings_s', {})
+        metrics['started_perf'] = t_total
     job = _job(job_id)
     video = q1("SELECT * FROM videos WHERE id=?", (job["video_id"],))
     if not video:
@@ -63,17 +78,20 @@ def run_pipeline(job_id: int):
         raise RuntimeError(f"Source file missing: {src}")
 
     _progress(job_id, 10, "probe", "Extracting metadata with ffprobe")
-    info = ffprobe_info(src)
+    with _stage_timer(metrics, "probe"):
+        info = ffprobe_info(src)
     exmany("UPDATE videos SET duration_s=?, width=?, height=?, fps=?, codec=?, size_bytes=?, status=?, meta_json=? WHERE id=?",
            (info.get("duration_s"), info.get("width"), info.get("height"), info.get("fps"), info.get("vcodec"), info.get("size_bytes"), "processing", json.dumps(info.get("raw")), video["id"]))
     duration = float(info.get("duration_s") or 0.0) or 1.0
 
     _progress(job_id, 20, "audio", "Extracting audio for transcription")
     audio_path = sub("tmp") / f"job_{job_id}_audio.wav"
-    extract_audio(src, audio_path)
+    with _stage_timer(metrics, "audio_extract"):
+        extract_audio(src, audio_path)
 
     _progress(job_id, 35, "transcribe", "Transcribing (faster-whisper CPU/int8; mock fallback if model unavailable)")
-    t = transcribe(audio_path, duration, settings.whisper_model, settings.whisper_device, settings.whisper_compute_type, allow_download=False, log=lambda m: log(job_id, "info", m))
+    with _stage_timer(metrics, "transcribe"):
+        t = transcribe(audio_path, duration, settings.whisper_model, settings.whisper_device, settings.whisper_compute_type, allow_download=False, log=lambda m: log(job_id, "info", m))
     t_dir = sub("transcripts") / f"video_{video['id']}"
     t_dir.mkdir(parents=True, exist_ok=True)
     json_path = t_dir / "transcript.json"
@@ -84,14 +102,16 @@ def run_pipeline(job_id: int):
        (video["id"], job_id, t.get("model"), 1 if t.get("is_mock") else 0, t.get("language"), t.get("text"), str(srt_path), str(json_path), now()))
 
     _progress(job_id, 55, "scenes", "Detecting scenes (PySceneDetect)")
-    scenes = detect_scenes(src)
+    with _stage_timer(metrics, "scene_detect"):
+        scenes = detect_scenes(src)
     for sc in scenes:
         ex("INSERT INTO scenes(video_id,job_id,start_s,end_s,score,created_at) VALUES (?,?,?,?,?,?)",
            (video["id"], job_id, sc["start"], sc["end"], sc.get("score"), now()))
     log(job_id, "info", f"Scenes detected: {len(scenes)}")
 
     _progress(job_id, 58, "visual", "Analyzing visual signals (OpenCV frame sampling)")
-    visual = analyze_visual(src)
+    with _stage_timer(metrics, "visual_analysis"):
+        visual = analyze_visual(src)
     if visual.get('available'):
         m=visual.get('measured',{})
         log(job_id, "info", f"Visual: samples={m.get('samples')} motion={m.get('avg_motion')} brightness={m.get('avg_brightness')} black_ratio={m.get('black_frame_ratio')}")
@@ -105,29 +125,31 @@ def run_pipeline(job_id: int):
     # One call max (CPU-only 3B can take ~60-120s); skipped on mock transcripts.
     semantic_hints = {}
     semantic_meta = {"available": False, "used": False, "reason": "", "model": settings.ollama_model}
-    try:
-        avail, reason = ollama_available(settings.ollama_base_url, settings.ollama_model)
-        semantic_meta["available"] = avail
-        semantic_meta["reason"] = reason
-        if avail and not t.get("is_mock"):
-            # pick the longest segment text (most context) for a single advisory hint
-            segs = [s for s in (t.get("segments") or []) if len((s.get("text") or "").strip()) >= 30]
-            pick = max(segs, key=lambda s: len((s.get("text") or "")), default=None)
-            if pick:
-                hint = semantic_hint(settings.ollama_base_url, settings.ollama_model, pick.get("text") or "")
-                if hint:
-                    semantic_hints[str(pick.get("start"))] = hint
-                    semantic_meta["used"] = True
-                    semantic_meta["hint"] = hint
-            log(job_id, "info", f"Ollama semantic hint: {'used' if semantic_hints else 'none'} ({reason})")
-        else:
-            log(job_id, "info", f"Ollama semantic hints skipped ({reason}; mock={bool(t.get('is_mock'))})")
-    except Exception as e:
-        semantic_meta["error"] = str(e)[:200]
-        log(job_id, "warn", f"Ollama semantic hints failed safely: {e}")
+    with _stage_timer(metrics, "semantic_hint"):
+        try:
+            avail, reason = ollama_available(settings.ollama_base_url, settings.ollama_model)
+            semantic_meta["available"] = avail
+            semantic_meta["reason"] = reason
+            if avail and not t.get("is_mock"):
+                # pick the longest segment text (most context) for a single advisory hint
+                segs = [s for s in (t.get("segments") or []) if len((s.get("text") or "").strip()) >= 30]
+                pick = max(segs, key=lambda s: len((s.get("text") or "")), default=None)
+                if pick:
+                    hint = semantic_hint(settings.ollama_base_url, settings.ollama_model, pick.get("text") or "")
+                    if hint:
+                        semantic_hints[str(pick.get("start"))] = hint
+                        semantic_meta["used"] = True
+                        semantic_meta["hint"] = hint
+                log(job_id, "info", f"Ollama semantic hint: {'used' if semantic_hints else 'none'} ({reason})")
+            else:
+                log(job_id, "info", f"Ollama semantic hints skipped ({reason}; mock={bool(t.get('is_mock'))})")
+        except Exception as e:
+            semantic_meta["error"] = str(e)[:200]
+            log(job_id, "warn", f"Ollama semantic hints failed safely: {e}")
 
-    result_pack = build_candidates(duration, scenes, t["segments"], settings.min_clip_seconds, settings.max_clip_seconds, settings.target_clip_seconds,
-                                   preference=preference, is_mock_transcript=bool(t.get("is_mock")), semantic_hints=semantic_hints, visual=visual)
+    with _stage_timer(metrics, "candidate_select"):
+        result_pack = build_candidates(duration, scenes, t["segments"], settings.min_clip_seconds, settings.max_clip_seconds, settings.target_clip_seconds,
+                                       preference=preference, is_mock_transcript=bool(t.get("is_mock")), semantic_hints=semantic_hints, visual=visual)
     candidates = result_pack.get("candidates", [])
     excluded = result_pack.get("excluded", [])
     for exl in excluded:
@@ -140,41 +162,42 @@ def run_pipeline(job_id: int):
 
     _progress(job_id, 75, "render", "Pre-processing clips with FFmpeg + generating handoff packages")
     clip_rows = []
-    for i, cand in enumerate(candidates, 1):
-        _check_cancel(job_id)
-        cand["idx"] = i
-        clip_dir = sub("generated_clips") / f"video_{video['id']}" / f"clip_{i:02d}"
-        clip_dir.mkdir(parents=True, exist_ok=True)
-        clip_path = clip_dir / "clip_source.mp4"
-        preview_path = clip_dir / "preview.mp4"
-        cut_clip(src, clip_path, cand["start_s"], cand["end_s"], aspect="source")
-        make_preview(clip_path, preview_path)
-        for aspect, name in [("9:16", "vertical_9x16.mp4"), ("1:1", "square_1x1.mp4"), ("16:9", "landscape_16x9.mp4")]:
-            try:
-                cut_clip(src, clip_dir / name, cand["start_s"], cand["end_s"], aspect=aspect)
-            except Exception as e:
-                log(job_id, "warn", f"Aspect render {aspect} failed for clip {i}: {e}")
+    with _stage_timer(metrics, "render_and_handoff"):
+        for i, cand in enumerate(candidates, 1):
+            _check_cancel(job_id)
+            cand["idx"] = i
+            clip_dir = sub("generated_clips") / f"video_{video['id']}" / f"clip_{i:02d}"
+            clip_dir.mkdir(parents=True, exist_ok=True)
+            clip_path = clip_dir / "clip_source.mp4"
+            preview_path = clip_dir / "preview.mp4"
+            cut_clip(src, clip_path, cand["start_s"], cand["end_s"], aspect="source")
+            make_preview(clip_path, preview_path)
+            for aspect, name in [("9:16", "vertical_9x16.mp4"), ("1:1", "square_1x1.mp4"), ("16:9", "landscape_16x9.mp4")]:
+                try:
+                    cut_clip(src, clip_dir / name, cand["start_s"], cand["end_s"], aspect=aspect)
+                except Exception as e:
+                    log(job_id, "warn", f"Aspect render {aspect} failed for clip {i}: {e}")
 
-        meta = generate_metadata(settings.ollama_base_url, settings.ollama_model, cand.get("text", ""), video["filename"], i)
-        cand.update(meta)
-        cand["preview_path"] = str(preview_path)
-        cand["clip_path"] = str(clip_path)
-        handoff_dir = make_handoff_package(clip_dir, cand, video, t["segments"], visual=visual, preference=preference)
-        cand["handoff_dir"] = str(handoff_dir)
-        clip_srt = clip_dir / "subtitles.srt"
-        clip_segs = [s for s in t["segments"] if float(s["end"]) >= cand["start_s"] and float(s["start"]) <= cand["end_s"]]
-        norm = [{"start": max(0.0, float(s["start"]) - cand["start_s"]), "end": max(0.1, min(cand["end_s"], float(s["end"])) - cand["start_s"]), "text": s.get("text", "")} for s in clip_segs] or [{"start": 0.0, "end": cand["duration_s"], "text": cand.get("text", "") or "Clip"}]
-        write_srt(norm, clip_srt)
+            meta = generate_metadata(settings.ollama_base_url, settings.ollama_model, cand.get("text", ""), video["filename"], i)
+            cand.update(meta)
+            cand["preview_path"] = str(preview_path)
+            cand["clip_path"] = str(clip_path)
+            handoff_dir = make_handoff_package(clip_dir, cand, video, t["segments"], visual=visual, preference=preference)
+            cand["handoff_dir"] = str(handoff_dir)
+            clip_srt = clip_dir / "subtitles.srt"
+            clip_segs = [s for s in t["segments"] if float(s["end"]) >= cand["start_s"] and float(s["start"]) <= cand["end_s"]]
+            norm = [{"start": max(0.0, float(s["start"]) - cand["start_s"]), "end": max(0.1, min(cand["end_s"], float(s["end"])) - cand["start_s"]), "text": s.get("text", "")} for s in clip_segs] or [{"start": 0.0, "end": cand["duration_s"], "text": cand.get("text", "") or "Clip"}]
+            write_srt(norm, clip_srt)
 
-        clip_id = ex("""INSERT INTO clips(video_id,job_id,idx,start_s,end_s,duration_s,score,reason,status,preview_path,srt_path,handoff_dir,meta_json,created_at,
-                        score_breakdown_json,explanation,confidence,weaknesses_json,hook_type,transcript_excerpt)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                     (video["id"], job_id, i, cand["start_s"], cand["end_s"], cand["duration_s"], cand.get("overall_score", cand.get("score")),
-                      cand.get("reason"), "generated", str(preview_path), str(clip_srt), str(handoff_dir), json.dumps(cand, ensure_ascii=False), now(),
-                      json.dumps(cand.get("dimension_scores", {}), ensure_ascii=False), cand.get("explanation"), cand.get("confidence"),
-                      json.dumps(cand.get("weaknesses", []), ensure_ascii=False), cand.get("hook_type"), cand.get("transcript_excerpt")))
-        clip_rows.append({"clip_id": clip_id, **cand})
-        _progress(job_id, 75 + (i / len(candidates)) * 20, "render", f"Rendered clip {i}/{len(candidates)}")
+            clip_id = ex("""INSERT INTO clips(video_id,job_id,idx,start_s,end_s,duration_s,score,reason,status,preview_path,srt_path,handoff_dir,meta_json,created_at,
+                            score_breakdown_json,explanation,confidence,weaknesses_json,hook_type,transcript_excerpt)
+                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                         (video["id"], job_id, i, cand["start_s"], cand["end_s"], cand["duration_s"], cand.get("overall_score", cand.get("score")),
+                          cand.get("reason"), "generated", str(preview_path), str(clip_srt), str(handoff_dir), json.dumps(cand, ensure_ascii=False), now(),
+                          json.dumps(cand.get("dimension_scores", {}), ensure_ascii=False), cand.get("explanation"), cand.get("confidence"),
+                          json.dumps(cand.get("weaknesses", []), ensure_ascii=False), cand.get("hook_type"), cand.get("transcript_excerpt")))
+            clip_rows.append({"clip_id": clip_id, **cand})
+            _progress(job_id, 75 + (i / len(candidates)) * 20, "render", f"Rendered clip {i}/{len(candidates)}")
 
     try:
         if audio_path.exists():
@@ -191,6 +214,14 @@ def run_pipeline(job_id: int):
         "excluded": excluded,
         "preference": preference,
     }
+    if metrics is not None:
+        metrics['stage_timings_s']['total_pipeline'] = round(_time.perf_counter() - t_total, 3)
+        metrics['result_summary'] = {
+            'clips': len(clip_rows),
+            'scenes': len(scenes),
+            'transcript_segments': len(t.get('segments') or []),
+            'is_mock_transcript': bool(t.get('is_mock')),
+        }
     _update(job_id, status="done", finished_at=now(), progress=100, stage="done", message=f"Done â€” {len(clip_rows)} clips generated", result_json=json.dumps(result, ensure_ascii=False))
     exmany("UPDATE videos SET status=? WHERE id=?", ("ready", video["id"]))
     log(job_id, "info", "Pipeline completed")
