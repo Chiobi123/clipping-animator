@@ -35,8 +35,9 @@ function setDisconnectedUI() {
   }
   const ids = ['statCards','storageInfo','servicesInfo','recentJobs','videoList','jobsList','clipsList','analysisResult','historyList','approvalsList'];
   ids.forEach(id => { const el=$(id); if(el && !el.innerHTML.trim()) el.innerHTML = '<div class="muted">Unavailable — local processing engine not connected.</div>'; });
-  // disable actions that would hit backend
+  // disable actions that would hit backend (keep navigation usable)
   document.querySelectorAll('button').forEach(b => {
+    if (b.classList.contains('nav-item')) return;
     const t=(b.textContent||'').toLowerCase();
     if (['refresh','run synthetic demo','upload','import local path','download & ingest','generate synthetic & process','process','regenerate candidates (new job)','apply','load','approve','reject','cancel'].some(x=>t.includes(x))) {
       b.disabled = true;
