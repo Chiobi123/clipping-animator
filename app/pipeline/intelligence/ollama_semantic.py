@@ -16,6 +16,13 @@ def _post_json(url: str, payload: dict, timeout: int = 15):
 
 
 def ollama_available(base_url: str, model: str) -> tuple[bool, str]:
+    # Provider abstraction: allow disabling without breaking pipeline.
+    try:
+        from ...config import settings
+        if getattr(settings, 'ai_llm_provider', 'ollama_optional') == 'none':
+            return False, 'AI_LLM_PROVIDER=none'
+    except Exception:
+        pass
     try:
         data = _get_json(base_url.rstrip('/') + '/api/tags', timeout=3)
         models = [m.get('name') for m in data.get('models', [])]

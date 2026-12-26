@@ -4,31 +4,40 @@ from pathlib import Path
 from .ffmpeg import ffprobe_info, run
 
 
+def _add_check(report: dict, name: str, ok: bool, detail: str, severity: str = "blocking"):
+    """severity: blocking|warning|info"""
+    report["checks"].append({"name": name, "pass": ok, "detail": detail, "severity": severity})
+    if not ok:
+        if severity == "blocking":
+            report["errors"].append(f"{name}: {detail}")
+        elif severity == "warning":
+            report["warnings"].append(f"{name}: {detail}")
+
+
 def analyze_export(path: Path, expected: dict | None = None) -> dict:
     """Quality checks for an exported render (measured via ffprobe/ffmpeg)."""
     expected = expected or {}
     report = {"ok": False, "path": str(path), "checks": [], "measured": {}, "warnings": [], "errors": []}
     if not path.exists() or not path.is_file():
         report["errors"].append("File missing")
+        report["summary"] = "FAIL"
         return report
 
     # ffprobe
     try:
         info = ffprobe_info(path)
         report["measured"].update({k: info.get(k) for k in ["duration_s","width","height","fps","vcodec","acodec","size_bytes"]})
-        report["checks"].append({"name": "ffprobe", "pass": True, "detail": "Decoded metadata"})
+        _add_check(report, "ffprobe", True, "Decoded metadata", "blocking")
     except Exception as e:
-        report["errors"].append(f"ffprobe failed: {e}")
-        report["checks"].append({"name": "ffprobe", "pass": False, "detail": str(e)})
+        _add_check(report, "ffprobe", False, str(e), "blocking")
+        report["summary"] = "FAIL"
         return report
 
     # basic presence
     has_video = bool(info.get("vcodec")) and bool(info.get("width"))
     has_audio = bool(info.get("acodec"))
-    report["checks"].append({"name": "video_stream", "pass": has_video, "detail": f"vcodec={info.get('vcodec')} {info.get('width')}x{info.get('height')}"})
-    report["checks"].append({"name": "audio_stream", "pass": has_audio, "detail": f"acodec={info.get('acodec')}"})
-    if not has_video: report["errors"].append("Missing video stream")
-    if not has_audio: report["warnings"].append("Missing audio stream")
+    _add_check(report, "video_stream", has_video, f"vcodec={info.get('vcodec')} {info.get('width')}x{info.get('height')}", "blocking")
+    _add_check(report, "audio_stream", has_audio, f"acodec={info.get('acodec')}", "warning")
 
     # duration
     dur = float(info.get("duration_s") or 0)
@@ -36,10 +45,9 @@ def analyze_export(path: Path, expected: dict | None = None) -> dict:
     if exp_dur:
         delta = abs(dur - float(exp_dur))
         pass_dur = delta <= max(2.0, float(exp_dur) * 0.15)
-        report["checks"].append({"name": "duration", "pass": pass_dur, "detail": f"actual={dur:.2f}s expected~={float(exp_dur):.2f}s delta={delta:.2f}s"})
-        if not pass_dur: report["warnings"].append("Duration differs from expected clip window")
+        _add_check(report, "duration", pass_dur, f"actual={dur:.2f}s expected~={float(exp_dur):.2f}s delta={delta:.2f}s", "blocking")
     else:
-        report["checks"].append({"name": "duration", "pass": dur > 0, "detail": f"duration={dur:.2f}s"})
+        _add_check(report, "duration", dur > 0, f"duration={dur:.2f}s", "blocking")
 
     # aspect
     w, h = int(info.get("width") or 0), int(info.get("height") or 0)
@@ -49,10 +57,9 @@ def analyze_export(path: Path, expected: dict | None = None) -> dict:
         targets = {"9:16": 9/16, "1:1": 1.0, "16:9": 16/9}
         target = targets.get(exp_aspect)
         pass_aspect = abs(aspect - target) < 0.05 if target else True
-        report["checks"].append({"name": "aspect_ratio", "pass": pass_aspect, "detail": f"actual={aspect:.3f} expected={exp_aspect}"})
-        if not pass_aspect: report["warnings"].append(f"Aspect ratio differs from expected {exp_aspect}")
+        _add_check(report, "aspect_ratio", pass_aspect, f"actual={aspect:.3f} expected={exp_aspect}", "blocking")
     else:
-        report["checks"].append({"name": "aspect_ratio", "pass": bool(aspect), "detail": f"ratio={aspect:.3f}" if aspect else "unknown"})
+        _add_check(report, "aspect_ratio", bool(aspect), f"ratio={aspect:.3f}" if aspect else "unknown", "warning")
 
     # blackdetect (sampled/limited) - best effort
     try:
@@ -65,10 +72,9 @@ def analyze_export(path: Path, expected: dict | None = None) -> dict:
         report["measured"]["black_segments"] = len(black_durs)
         report["measured"]["max_black_s"] = round(max(black_durs), 2) if black_durs else 0.0
         ok = (max(black_durs) < 2.0) if black_durs else True
-        report["checks"].append({"name": "black_frames", "pass": ok, "detail": f"segments={len(black_durs)} max={report['measured']['max_black_s']}s"})
-        if not ok: report["warnings"].append("Long black frame section detected")
+        _add_check(report, "black_frames", ok, f"segments={len(black_durs)} max={report['measured']['max_black_s']}s", "warning")
     except Exception as e:
-        report["checks"].append({"name": "black_frames", "pass": True, "detail": f"skipped: {e}"})
+        _add_check(report, "black_frames", True, f"skipped: {e}", "info")
 
     # silencedetect
     try:
@@ -79,10 +85,9 @@ def analyze_export(path: Path, expected: dict | None = None) -> dict:
         report["measured"]["silence_segments"] = len(sil)
         report["measured"]["max_silence_s"] = round(max(sil), 2) if sil else 0.0
         ok = (max(sil) < 3.0) if sil else True
-        report["checks"].append({"name": "silence", "pass": ok, "detail": f"segments={len(sil)} max={report['measured']['max_silence_s']}s"})
-        if not ok: report["warnings"].append("Long silence detected")
+        _add_check(report, "silence", ok, f"segments={len(sil)} max={report['measured']['max_silence_s']}s", "warning")
     except Exception as e:
-        report["checks"].append({"name": "silence", "pass": True, "detail": f"skipped: {e}"})
+        _add_check(report, "silence", True, f"skipped: {e}", "info")
 
     # loudness (mean/max)
     try:
@@ -97,28 +102,33 @@ def analyze_export(path: Path, expected: dict | None = None) -> dict:
         report["measured"]["max_volume_db"] = max_v
         ok = True
         if mean_v is not None and mean_v < -35: ok = False
-        report["checks"].append({"name": "loudness", "pass": ok, "detail": f"mean={mean_v}dB max={max_v}dB"})
-        if not ok: report["warnings"].append("Audio is very quiet")
+        _add_check(report, "loudness", ok, f"mean={mean_v}dB max={max_v}dB", "warning")
     except Exception as e:
-        report["checks"].append({"name": "loudness", "pass": True, "detail": f"skipped: {e}"})
+        _add_check(report, "loudness", True, f"skipped: {e}", "info")
 
     # decode test (small)
     try:
         r = run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"], timeout=120)
         ok = r.returncode == 0
         detail = "decode ok" if ok else (r.stderr or "")[-200:]
-        report["checks"].append({"name": "decode", "pass": ok, "detail": detail})
-        if not ok: report["errors"].append("File failed ffmpeg decode check")
+        _add_check(report, "decode", ok, detail, "blocking")
     except Exception as e:
-        report["checks"].append({"name": "decode", "pass": False, "detail": str(e)})
-        report["errors"].append("Decode check failed")
+        _add_check(report, "decode", False, str(e), "blocking")
 
     # safe-area heuristic for captions (based on aspect only)
     if aspect:
         portrait = aspect < 0.8
-        report["checks"].append({"name": "caption_safe_area", "pass": True, "detail": "Heuristic only: for 9:16 keep captions within central safe area; verify in CapCut." if portrait else "Heuristic only: verify caption placement in CapCut."})
+        _add_check(report, "caption_safe_area", True, "Heuristic only: for 9:16 keep captions within central safe area; verify in CapCut." if portrait else "Heuristic only: verify caption placement in CapCut.", "info")
 
-    hard_fail = any(not c["pass"] for c in report["checks"] if c["name"] in ("ffprobe","video_stream","decode"))
-    report["ok"] = (not hard_fail) and len(report["errors"]) == 0
-    report["summary"] = "PASS" if report["ok"] and not report["warnings"] else ("PASS WITH WARNINGS" if report["ok"] else "FAIL")
+    blocking_fails = [c for c in report["checks"] if c.get("severity") == "blocking" and not c["pass"]]
+    warning_fails = [c for c in report["checks"] if c.get("severity") == "warning" and not c["pass"]]
+    report["ok"] = len(blocking_fails) == 0 and len(report["errors"]) == 0
+    if not report["ok"]:
+        report["summary"] = "FAIL"
+    elif warning_fails or report["warnings"]:
+        report["summary"] = "PASS WITH WARNINGS"
+    else:
+        report["summary"] = "PASS"
+    report["blocking_failures"] = [c["name"] for c in blocking_fails]
+    report["warning_failures"] = [c["name"] for c in warning_fails]
     return report

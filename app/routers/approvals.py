@@ -1,10 +1,11 @@
 from __future__ import annotations
 import json, shutil
 from pathlib import Path
-from fastapi import APIRouter, HTTPException, Form, UploadFile, File
+from fastapi import APIRouter, HTTPException, Form, UploadFile, File, Request
 from ..db import q, q1, ex, now
 from ..services.storage import sub, safe_name, sha256_file, storage_root
 from ..pipeline.qa import analyze_export
+from ..services.auth import get_current_user, owner_where, assert_owner
 
 router = APIRouter()
 
@@ -33,17 +34,21 @@ def _invalidate(clip_id: int, approval_id: int, reason: str):
     ex("UPDATE clips SET status=? WHERE id=?", ("approval_invalidated", clip_id))
 
 @router.get("/api/approvals")
-def list_approvals():
-    return q("""SELECT a.*, c.idx as clip_idx, c.video_id, v.filename as video_filename
+def list_approvals(request: Request):
+    user = get_current_user(request)
+    where, args = owner_where(user, 'c')
+    return q(f"""SELECT a.*, c.idx as clip_idx, c.video_id, v.filename as video_filename
                 FROM approvals a
                 LEFT JOIN clips c ON c.id=a.clip_id
                 LEFT JOIN videos v ON v.id=c.video_id
-                ORDER BY a.id DESC LIMIT 500""")
+                WHERE {where}
+                ORDER BY a.id DESC LIMIT 500""", args)
 
 @router.post("/api/clips/{clip_id}/import-final")
-async def import_final(clip_id: int, file: UploadFile = File(...), note: str = Form("")):
+async def import_final(clip_id: int, request: Request, file: UploadFile = File(...), note: str = Form("")):
+    user = get_current_user(request)
     clip = q1("SELECT * FROM clips WHERE id=?", (clip_id,))
-    if not clip: raise HTTPException(404, "Clip not found")
+    assert_owner(clip, user, "Clip")
     name = safe_name(file.filename or f"final_clip_{clip_id}.mp4")
     dest_dir = sub("approved") / f"clip_{clip_id}"
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -52,16 +57,17 @@ async def import_final(clip_id: int, file: UploadFile = File(...), note: str = F
         shutil.copyfileobj(file.file, f)
     stat = dest.stat()
     digest = sha256_file(dest)
-    export_id = ex("INSERT INTO exports(clip_id,path,size_bytes,sha256,mtime_ns,imported_at,is_final) VALUES (?,?,?,?,?,?,1)",
-                   (clip_id, str(dest), stat.st_size, digest, stat.st_mtime_ns, now()))
+    export_id = ex("INSERT INTO exports(clip_id,path,size_bytes,sha256,mtime_ns,imported_at,is_final,owner_user_id) VALUES (?,?,?,?,?,?,1,?)",
+                   (clip_id, str(dest), stat.st_size, digest, stat.st_mtime_ns, now(), clip.get('owner_user_id')))
     ex("UPDATE clips SET status=? WHERE id=?", ("final_imported", clip_id))
     return {"export_id": export_id, "path": str(dest), "sha256": digest}
 
 @router.post("/api/clips/{clip_id}/import-final-path")
-def import_final_path(clip_id: int, path: str = Form(...), note: str = Form("")):
+def import_final_path(clip_id: int, request: Request, path: str = Form(...), note: str = Form("")):
     # allow importing a file that is already on disk (must be within allowed storage roots)
+    user = get_current_user(request)
     clip = q1("SELECT * FROM clips WHERE id=?", (clip_id,))
-    if not clip: raise HTTPException(404, "Clip not found")
+    assert_owner(clip, user, "Clip")
     src = Path(path).resolve()
     from ..services.storage import allowed_roots
     if not any(str(src).lower().startswith(str(r).lower()) for r in allowed_roots()):
@@ -75,15 +81,16 @@ def import_final_path(clip_id: int, path: str = Form(...), note: str = Form(""))
     dest = dest_dir / f"{int(__import__('time').time())}_{name}"
     shutil.copy2(src, dest)
     stat = dest.stat(); digest = sha256_file(dest)
-    export_id = ex("INSERT INTO exports(clip_id,path,size_bytes,sha256,mtime_ns,imported_at,is_final) VALUES (?,?,?,?,?,?,1)",
-                   (clip_id, str(dest), stat.st_size, digest, stat.st_mtime_ns, now()))
+    export_id = ex("INSERT INTO exports(clip_id,path,size_bytes,sha256,mtime_ns,imported_at,is_final,owner_user_id) VALUES (?,?,?,?,?,?,1,?)",
+                   (clip_id, str(dest), stat.st_size, digest, stat.st_mtime_ns, now(), clip.get('owner_user_id')))
     ex("UPDATE clips SET status=? WHERE id=?", ("final_imported", clip_id))
     return {"export_id": export_id, "path": str(dest), "sha256": digest}
 
 @router.post("/api/clips/{clip_id}/approve")
-def approve_clip(clip_id: int, export_id: int = Form(...), note: str = Form("")):
+def approve_clip(clip_id: int, request: Request, export_id: int = Form(...), note: str = Form("")):
+    user = get_current_user(request)
     clip = q1("SELECT * FROM clips WHERE id=?", (clip_id,))
-    if not clip: raise HTTPException(404, "Clip not found")
+    assert_owner(clip, user, "Clip")
     exp = q1("SELECT * FROM exports WHERE id=? AND clip_id=?", (export_id, clip_id))
     if not exp: raise HTTPException(400, "Export not found for this clip")
     p = Path(exp["path"])
@@ -107,26 +114,31 @@ def approve_clip(clip_id: int, export_id: int = Form(...), note: str = Form(""))
     return {"ok": True, "status": "approved", "qa_summary": qa_report.get("summary")}
 
 @router.post("/api/clips/{clip_id}/reject")
-def reject_clip(clip_id: int, note: str = Form("")):
+def reject_clip(clip_id: int, request: Request, note: str = Form("")):
+    user = get_current_user(request)
     clip = q1("SELECT * FROM clips WHERE id=?", (clip_id,))
-    if not clip: raise HTTPException(404, "Clip not found")
+    assert_owner(clip, user, "Clip")
     ex("INSERT INTO approvals(clip_id,export_id,decision,note,approved_render_hash,approved_render_mtime_ns,created_at) VALUES (?,?,?,?,?,?,?)",
        (clip_id, None, "rejected", note, None, None, now()))
     ex("UPDATE clips SET status=? WHERE id=?", ("rejected", clip_id))
     return {"ok": True, "status": "rejected"}
 
 @router.get("/api/clips/{clip_id}/approval-status")
-def approval_status(clip_id: int):
+def approval_status(clip_id: int, request: Request):
+    user = get_current_user(request)
     clip = q1("SELECT * FROM clips WHERE id=?", (clip_id,))
-    if not clip: raise HTTPException(404, "Clip not found")
+    assert_owner(clip, user, "Clip")
     inv = _check_invalidation(clip)
     last = q1("SELECT * FROM approvals WHERE clip_id=? ORDER BY id DESC LIMIT 1", (clip_id,))
     return {"clip_id": clip_id, "status": (q1("SELECT status FROM clips WHERE id=?", (clip_id,)) or {}).get("status"), "last_approval": last, "invalidation": inv}
 
 @router.post("/api/exports/{export_id}/qa")
-def qa_export(export_id: int, aspect: str = Form("9:16")):
+def qa_export(export_id: int, request: Request, aspect: str = Form("9:16")):
+    user = get_current_user(request)
     exp = q1("SELECT * FROM exports WHERE id=?", (export_id,))
     if not exp: raise HTTPException(404, "Export not found")
+    clip = q1("SELECT * FROM clips WHERE id=?", (exp.get('clip_id'),))
+    assert_owner(clip, user, "Export")
     clip = q1("SELECT * FROM clips WHERE id=?", (exp["clip_id"],))
     expected = {"duration_s": float(clip.get("duration_s") or 0) if clip else None, "aspect": aspect}
     report = analyze_export(Path(exp["path"]), expected=expected)
@@ -136,9 +148,12 @@ def qa_export(export_id: int, aspect: str = Form("9:16")):
     return report
 
 @router.get("/api/exports/{export_id}/qa")
-def get_qa_export(export_id: int):
+def get_qa_export(export_id: int, request: Request):
+    user = get_current_user(request)
     exp = q1("SELECT * FROM exports WHERE id=?", (export_id,))
     if not exp: raise HTTPException(404, "Export not found")
+    clip = q1("SELECT * FROM clips WHERE id=?", (exp.get('clip_id'),))
+    assert_owner(clip, user, "Export")
     rp = Path(exp["path"]).with_suffix('.qa.json')
     if not rp.exists():
         return {"ok": None, "summary": "NOT RUN", "message": "No QA report yet. Run QA check before approval."}

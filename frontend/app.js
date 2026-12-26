@@ -44,6 +44,8 @@ function setDisconnectedUI() {
       b.title = 'Disabled: local processing engine not connected';
     }
   });
+  // keep auth controls usable
+  document.querySelectorAll('button[onclick="doLogin()"],button[onclick="doLogout()"],button[onclick="adminCreateUser()"],button[onclick="loadAuthMe()"],button[onclick="loadUsers()"]').forEach(b=>{ b.disabled=false; b.title=''; });
   const demo = document.getElementById('quickDemoBtn');
   if (demo) demo.textContent = 'Demo (disconnected)';
 }
@@ -61,7 +63,11 @@ const api = async (url, opts={}) => {
   if (typeof data === 'string' && /^\s*<!doctype html/i.test(data)) {
     throw new Error('Local processing engine not connected (received frontend HTML instead of API response).');
   }
-  if (!res.ok) throw new Error((data && data.detail) || (typeof data==='string'?data:JSON.stringify(data)));
+  if (!res.ok) {
+    const err = new Error((data && data.detail) || (typeof data==='string'?data:JSON.stringify(data)));
+    err.status = res.status;
+    throw err;
+  }
   return data;
 };
 const fmt = (n, d=2) => (n===null||n===undefined||Number.isNaN(Number(n))) ? '-' : Number(n).toFixed(d);
@@ -80,7 +86,7 @@ function showTab(name){
   tabs.forEach(t=>{ $('tab-'+t).classList.toggle('active', t===name); });
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
   $('pageTitle').textContent = name.charAt(0).toUpperCase()+name.slice(1).replace('_',' ');
-  const run = async (fn) => { try { await fn(); } catch(e){ if(!backendConnected) setDisconnectedUI(); console.warn('UI load failed:', e.message); } };
+  const run = async (fn) => { try { await fn(); } catch(e){ if(!backendConnected) setDisconnectedUI(); if(e && e.status===401){ toast('Login required (Settings → Account).'); } console.warn('UI load failed:', e.message); } };
   if(name==='overview') run(loadOverview);
   if(name==='library') run(loadVideos);
   if(name==='queue') run(loadJobs);
@@ -88,6 +94,7 @@ function showTab(name){
   if(name==='clips') run(loadClips);
   if(name==='approval') run(loadApprovals);
   if(name==='history') run(loadHistory);
+  if(name==='settings') run(loadAuthMe);
   if(name==='settings') run(loadSettings);
 }
 document.querySelectorAll('.nav-item').forEach(b=>b.addEventListener('click', ()=>showTab(b.dataset.tab)));
@@ -311,16 +318,26 @@ async function showClip(id){
       <button class="btn small-btn" onclick="copyText(${JSON.stringify(c.handoff_dir||'')})">Copy handoff path</button>
       <a class="btn small-btn ghost" href="${apiUrl(`/api/clips/${c.id}/download-source`)}">Download clip source</a>
       <button class="btn small-btn ghost" onclick="loadHandoff(${c.id})">Load handoff details</button>
+      <a class="btn small-btn" href="${apiUrl('/api/clips/'+c.id+'/handoff.zip')}" target="_blank" rel="noopener">Download ZIP</a>
     </div>
     <div id="handoffDetails" class="muted small">Handoff details not loaded.</div>
     <h3>Adjust / regenerate clip</h3>
     <div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0">
       <label class="small">Start (s) <input id="adjStart" type="number" step="0.1" value="${esc(c.start_s)}" style="width:110px"></label>
       <label class="small">End (s) <input id="adjEnd" type="number" step="0.1" value="${esc(c.end_s)}" style="width:110px"></label>
+      <label class="small">Aspect <select id="adjAspect"><option value="source">Source</option><option value="9:16">9:16</option><option value="1:1">1:1</option><option value="16:9">16:9</option></select></label>
       <button class="btn small-btn" onclick="rerenderClip(${c.id})">Re-render adjusted clip</button>
       <button class="btn small-btn ghost" onclick="regenerateVideo(${c.video_id})">Regenerate candidates (new job)</button>
     </div>
     <div id="adjMsg" class="small muted"></div>
+    <h3>Subtitle edit (SRT)</h3>
+    <div class="small muted" style="margin-bottom:6px">Edit SRT text/timing then save. Saved to clip SRT and handoff package.</div>
+    <textarea id="srtEdit" style="width:100%;min-height:140px;font-family:monospace;font-size:12px"></textarea>
+    <div class="actions" style="margin:8px 0"><button class="btn small-btn" onclick="loadClipSrt(${c.id})">Load SRT</button><button class="btn small-btn" onclick="saveClipSrt(${c.id})">Save SRT</button></div>
+    <div id="srtMsg" class="small muted"></div>
+    <h3>Versions</h3>
+    <div class="actions" style="margin:8px 0"><button class="btn small-btn ghost" onclick="loadVersions(${c.id})">Load versions</button></div>
+    <div id="versionsList" class="small muted">Not loaded.</div>
     <h3>Exports / final renders</h3>
     ${(c.exports&&c.exports.length)?`<table><thead><tr><th>ID</th><th>Path</th><th>Size</th><th>SHA256</th><th>Imported</th><th>QA / Approve</th></tr></thead><tbody>
       ${c.exports.map(e=>`<tr><td>${e.id}</td><td class="small">${esc(e.path)}</td><td>${e.size_bytes||'-'}</td><td class="small">${esc((e.sha256||'').slice(0,16))}...</td><td class="small">${esc(e.imported_at||'')}</td><td><button class="btn small-btn" onclick="runQA(${e.id}, ${c.id})">Run QA</button> <button class="btn small-btn" onclick="prefillApprove(${c.id},${e.id})">Use for approval</button></td></tr>`).join('')}
@@ -348,18 +365,23 @@ async function runQA(exportId, clipId){
     $('qaResult').textContent='Running QA...';
     const fd=new FormData(); fd.append('aspect','9:16');
     const r = await api('/api/exports/'+exportId+'/qa',{method:'POST',body:fd});
-    const checks=(r.checks||[]).map(c=>`<li>${c.pass?'PASS':'FAIL'} - ${esc(c.name)}: ${esc(c.detail||'')}</li>`).join('');
-    $('qaResult').innerHTML = `<div><b>QA ${esc(r.summary||'')}</b> (ok=${r.ok})</div><ul>${checks}</ul><div class="muted">Warnings: ${esc((r.warnings||[]).join(' | ')||'none')}</div><div class="muted">Errors: ${esc((r.errors||[]).join(' | ')||'none')}</div>`;
+    const checks=(r.checks||[]).map(c=>{
+      const sev=c.severity?` [${esc(c.severity)}]`:'';
+      return `<li>${c.pass?'PASS':'FAIL'}${sev} - ${esc(c.name)}: ${esc(c.detail||'')}</li>`;
+    }).join('');
+    const blocking=(r.blocking_failures||[]).length?`<div class="muted">Blocking failures: ${esc((r.blocking_failures||[]).join(', '))}</div>`:'';
+    $('qaResult').innerHTML = `<div><b>QA ${esc(r.summary||'')}</b> (ok=${r.ok})</div>${blocking}<ul>${checks}</ul><div class="muted">Warnings: ${esc((r.warnings||[]).join(' | ')||'none')}</div><div class="muted">Errors: ${esc((r.errors||[]).join(' | ')||'none')}</div>`;
     toast('QA complete: '+(r.summary||''));
   }catch(e){ $('qaResult').textContent='QA failed: '+e.message; }
 }
 async function rerenderClip(id){
   const start_s = $('adjStart').value, end_s = $('adjEnd').value;
+  const aspect = ($('adjAspect') && $('adjAspect').value) || 'source';
   $('adjMsg').textContent = 'Re-rendering clip...';
   try{
-    const fd = new FormData(); fd.append('start_s', start_s); fd.append('end_s', end_s);
+    const fd = new FormData(); fd.append('start_s', start_s); fd.append('end_s', end_s); fd.append('aspect', aspect);
     const r = await api(`/api/clips/${id}/rerender`, {method:'POST', body:fd});
-    $('adjMsg').textContent = `Re-rendered clip ${r.clip_id}: ${r.start_s}s - ${r.end_s}s`;
+    $('adjMsg').textContent = `Re-rendered clip ${r.clip_id}: ${r.start_s}s - ${r.end_s}s (v${r.version_no||'?'}, ${aspect})`;
     toast('Clip re-rendered');
     await showClip(id); await loadClips();
   }catch(e){ $('adjMsg').textContent = 'Error: '+e.message; }
@@ -372,6 +394,40 @@ async function regenerateVideo(videoId){
     showTab('queue'); loadJobs();
   }catch(e){ toast('Error: '+e.message); }
 }
+async function loadClipSrt(id){
+  try{
+    const r = await api('/api/clips/'+id+'/subtitles');
+    $('srtEdit').value = r.content || '';
+    $('srtMsg').textContent = 'Loaded SRT.';
+  }catch(e){ $('srtMsg').textContent='Error: '+e.message; }
+}
+async function saveClipSrt(id){
+  try{
+    const fd=new FormData(); fd.append('content', $('srtEdit').value||'');
+    const r = await api(`/api/clips/${id}/subtitles`, {method:'POST', body:fd});
+    $('srtMsg').textContent='Saved.'; toast('Subtitles saved');
+  }catch(e){ $('srtMsg').textContent='Error: '+e.message; }
+}
+async function loadVersions(id){
+  try{
+    const v = await api(`/api/clips/${id}/versions`);
+    const cur = await api('/api/clips/'+id);
+    if(!v.length){ $('versionsList').innerHTML='<div class="muted">No previous versions. Current: v'+esc(cur.version_no||1)+' '+esc(cur.start_s)+'-'+esc(cur.end_s)+'s</div>'; return; }
+    $('versionsList').innerHTML = '<div class="small muted" style="margin-bottom:6px">Current: v'+esc(cur.version_no||'?')+' | '+esc(cur.start_s)+'s → '+esc(cur.end_s)+'s | '+esc(cur.duration_s)+'s</div>'+
+      '<table><thead><tr><th>Ver</th><th>Start</th><th>End</th><th>Dur</th><th>Created</th><th>Compare</th><th></th></tr></thead><tbody>'+
+      v.map(x=>`<tr><td>${x.version_no}</td><td>${x.start_s}</td><td>${x.end_s}</td><td>${x.duration_s}</td><td class="small">${esc(x.created_at||'')}</td><td class="small">${(Number(cur.start_s)!=Number(x.start_s)||Number(cur.end_s)!=Number(x.end_s))?'changed':'same'}</td><td><button class="btn small-btn ghost" onclick="restoreVersion(${id},${x.id})">Restore</button></td></tr>`).join('')+
+      '</tbody></table>';
+  }catch(e){ $('versionsList').textContent='Error: '+e.message; }
+}
+async function restoreVersion(clipId, versionId){
+  if(!confirm('Restore this version boundaries and rerender?')) return;
+  try{
+    const r = await api(`/api/clips/${clipId}/versions/${versionId}/restore`, {method:'POST'});
+    toast('Version restored/rerendered');
+    await showClip(clipId); await loadClips();
+  }catch(e){ toast('Error: '+e.message); }
+}
+
 function prefillApprove(clipId, exportId){ $('approveClipId').value=clipId; $('approveExportId').value=exportId; showTab('approval'); toast('Prefilled approval form'); }
 $('closeClipDetail').onclick = ()=> $('clipDetailPanel').style.display='none';
 $('applyClipFilter') && ($('applyClipFilter').onclick = loadClips);
@@ -436,7 +492,7 @@ async function loadSettings(){
   }
 }
 
-function initDashboard(){
+async function initDashboard(){
   // On static hosting with no configured backend, show disconnected state immediately.
   if (APP_CONFIG.DEPLOYMENT_MODE === 'static' && !API_BASE) {
     backendConnected = false;
@@ -448,7 +504,50 @@ function initDashboard(){
     $('settingsInfo').innerHTML = '<div class="muted">Settings unavailable — local processing engine not connected.</div>';
     return;
   }
+  await checkBackend();
+  if(!backendConnected){
+    // don't hard-disable everything if backend is up but auth is required; check health again softly
+    try{ const r=await fetch(apiUrl('/api/auth/status')); backendConnected = r.ok; }catch(e){ backendConnected=false; }
+  }
   showTab('overview');
 }
 
 initDashboard();
+
+
+async function loadAuthMe(){
+  try{
+    const s = await api('/api/auth/status');
+    const me = s.user ? `${s.user.email} (${s.user.role})` : 'not signed in';
+    $('authStatusBox').textContent = `Auth enabled: ${s.auth_enabled} | User: ${me}`;
+    if(s.user && s.user.role==='admin') await loadUsers();
+  }catch(e){ $('authStatusBox').textContent = 'Error: '+e.message; }
+}
+async function doLogin(){
+  try{
+    const fd=new FormData(); fd.append('email',$('loginEmail').value||''); fd.append('password',$('loginPass').value||'');
+    await api('/api/auth/login',{method:'POST',body:fd});
+    toast('Logged in'); await loadAuthMe(); await loadVideos(); await loadClips(); await loadJobs();
+  }catch(e){ toast('Login failed: '+e.message); }
+}
+async function doLogout(){
+  try{ await api('/api/auth/logout',{method:'POST'}); toast('Logged out'); await loadAuthMe(); }catch(e){ toast('Logout failed: '+e.message); }
+}
+async function loadUsers(){
+  try{
+    const users = await api('/api/auth/users');
+    if(!users.length){ $('usersList').innerHTML='<div class="muted">No users.</div>'; return; }
+    $('usersList').innerHTML = '<table><thead><tr><th>ID</th><th>Email</th><th>Role</th><th>Active</th><th></th></tr></thead><tbody>'+
+      users.map(u=>`<tr><td>${u.id}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${u.is_active?'yes':'no'}</td><td>${u.is_active?`<button class="btn small-btn ghost" onclick="disableUser(${u.id})">Disable</button>`:`<button class="btn small-btn ghost" onclick="enableUser(${u.id})">Enable</button>`}</td></tr>`).join('')+
+      '</tbody></table>';
+  }catch(e){ $('usersList').textContent = 'Admin only / '+e.message; }
+}
+async function adminCreateUser(){
+  try{
+    const fd=new FormData(); fd.append('email',$('newUserEmail').value||''); fd.append('password',$('newUserPass').value||''); fd.append('role',$('newUserRole').value||'user');
+    await api('/api/auth/users',{method:'POST',body:fd});
+    toast('User created'); $('newUserPass').value=''; await loadUsers();
+  }catch(e){ toast('Create user failed: '+e.message); }
+}
+async function disableUser(id){ try{ await api(`/api/auth/users/${id}/disable`,{method:'POST'}); toast('User disabled'); await loadUsers(); }catch(e){ toast('Error: '+e.message); } }
+async function enableUser(id){ try{ await api(`/api/auth/users/${id}/enable`,{method:'POST'}); toast('User enabled'); await loadUsers(); }catch(e){ toast('Error: '+e.message); } }

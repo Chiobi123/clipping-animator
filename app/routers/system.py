@@ -1,10 +1,11 @@
 from __future__ import annotations
 import shutil, os, ctypes, string, subprocess
 from pathlib import Path
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from ..config import settings, ROOT
 from ..db import q, q1
 from ..services.storage import disk_info, storage_root, has_space_for_real_job
+from ..services.auth import get_current_user, owner_where
 
 router = APIRouter()
 
@@ -83,13 +84,17 @@ def services():
     return {"ollama": ollama, "n8n": n8n, "ffmpeg": ffmpeg}
 
 @router.get("/api/system/overview")
-def overview():
+def overview(request: Request):
+    user = get_current_user(request)
+    wv, av = owner_where(user, 'videos')
+    wj, aj = owner_where(user, 'jobs')
+    wc, ac = owner_where(user, 'clips')
     return {
-        "videos": q1("SELECT COUNT(*) as n FROM videos")["n"],
-        "jobs": q1("SELECT COUNT(*) as n FROM jobs")["n"],
-        "jobs_running": q1("SELECT COUNT(*) as n FROM jobs WHERE status='running'")["n"],
-        "jobs_queued": q1("SELECT COUNT(*) as n FROM jobs WHERE status='queued'")["n"],
-        "clips": q1("SELECT COUNT(*) as n FROM clips")["n"],
-        "approved": q1("SELECT COUNT(*) as n FROM clips WHERE status='approved'")["n"],
-        "pending_review": q1("SELECT COUNT(*) as n FROM clips WHERE status IN ('generated','final_imported')")["n"],
+        "videos": q1(f"SELECT COUNT(*) as n FROM videos WHERE {wv}", av)["n"],
+        "jobs": q1(f"SELECT COUNT(*) as n FROM jobs WHERE {wj}", aj)["n"],
+        "jobs_running": q1(f"SELECT COUNT(*) as n FROM jobs WHERE {wj} AND status='running'", aj)["n"],
+        "jobs_queued": q1(f"SELECT COUNT(*) as n FROM jobs WHERE {wj} AND status='queued'", aj)["n"],
+        "clips": q1(f"SELECT COUNT(*) as n FROM clips WHERE {wc}", ac)["n"],
+        "approved": q1(f"SELECT COUNT(*) as n FROM clips WHERE {wc} AND status='approved'", ac)["n"],
+        "pending_review": q1(f"SELECT COUNT(*) as n FROM clips WHERE {wc} AND status IN ('generated','final_imported')", ac)["n"],
     }

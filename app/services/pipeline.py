@@ -215,12 +215,13 @@ def run_pipeline(job_id: int, metrics: dict | None = None):
             write_srt(norm, clip_srt)
 
             clip_id = ex("""INSERT INTO clips(video_id,job_id,idx,start_s,end_s,duration_s,score,reason,status,preview_path,srt_path,handoff_dir,meta_json,created_at,
-                            score_breakdown_json,explanation,confidence,weaknesses_json,hook_type,transcript_excerpt)
-                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            score_breakdown_json,explanation,confidence,weaknesses_json,hook_type,transcript_excerpt,owner_user_id,version_no)
+                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                          (video["id"], job_id, i, cand["start_s"], cand["end_s"], cand["duration_s"], cand.get("overall_score", cand.get("score")),
                           cand.get("reason"), "generated", str(preview_path), str(clip_srt), str(handoff_dir), json.dumps(cand, ensure_ascii=False), now(),
                           json.dumps(cand.get("dimension_scores", {}), ensure_ascii=False), cand.get("explanation"), cand.get("confidence"),
-                          json.dumps(cand.get("weaknesses", []), ensure_ascii=False), cand.get("hook_type"), cand.get("transcript_excerpt")))
+                          json.dumps(cand.get("weaknesses", []), ensure_ascii=False), cand.get("hook_type"), cand.get("transcript_excerpt"),
+                          video.get('owner_user_id'), 1))
             clip_rows.append({"clip_id": clip_id, **cand})
             _progress(job_id, 75 + (i / len(candidates)) * 20, "render", f"Rendered clip {i}/{len(candidates)}")
 

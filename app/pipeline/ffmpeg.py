@@ -77,22 +77,14 @@ def cut_clip(src: Path, dst: Path, start: float, end: float, aspect: str = "sour
         vf.append("scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1080:(ow-iw)/2:(oh-ih)/2:black")
     elif aspect == "16:9":
         vf.append("scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black")
+    # Re-encode for accurate boundaries/duration (copy mode can drift on keyframes).
     cmd = ["ffmpeg","-y","-hide_banner","-loglevel","error","-ss",str(max(0,start)),"-i",str(src),"-t",str(dur)]
     if vf:
-        cmd += ["-vf", ",".join(vf), "-c:v","libx264","-preset","veryfast","-crf","23","-c:a","aac","-b:a","128k"]
-    else:
-        cmd += ["-c","copy","-avoid_negative_ts","make_zero"]
-    cmd.append(str(dst))
+        cmd += ["-vf", ",".join(vf)]
+    cmd += ["-c:v","libx264","-preset","veryfast","-crf","23","-c:a","aac","-b:a","128k", str(dst)]
     r = run(cmd, timeout=300)
     if r.returncode != 0:
-        # retry with re-encode if copy failed
-        cmd2 = ["ffmpeg","-y","-hide_banner","-loglevel","error","-ss",str(max(0,start)),"-i",str(src),"-t",str(dur)]
-        if vf:
-            cmd2 += ["-vf",",".join(vf)]
-        cmd2 += ["-c:v","libx264","-preset","veryfast","-crf","23","-c:a","aac","-b:a","128k", str(dst)]
-        r2 = run(cmd2, timeout=300)
-        if r2.returncode != 0:
-            raise RuntimeError(f"ffmpeg cut failed: {r2.stderr[-500:]}")
+        raise RuntimeError(f"ffmpeg cut failed: {(r.stderr or '')[-500:]}")
     return dst
 
 def extract_audio(src: Path, dst: Path) -> Path:

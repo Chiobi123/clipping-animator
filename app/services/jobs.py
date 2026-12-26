@@ -13,8 +13,10 @@ def recover_stale_jobs():
         log(j["id"], "warn", "Marked stale running job as failed after restart")
 
 def enqueue_video_job(video_id: int, preference: str = "general") -> int:
-    job_id = ex("INSERT INTO jobs(video_id,kind,status,progress,stage,message,cancel_requested,created_at,preference) VALUES (?,?,?,?,?,?,?,?,?)",
-                (video_id, "pipeline", "queued", 0, "queued", f"Queued (preference={preference})", 0, now(), preference))
+    owner = q1("SELECT owner_user_id FROM videos WHERE id=?", (video_id,))
+    owner_id = owner.get('owner_user_id') if owner else None
+    job_id = ex("INSERT INTO jobs(video_id,kind,status,progress,stage,message,cancel_requested,created_at,preference,owner_user_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (video_id, "pipeline", "queued", 0, "queued", f"Queued (preference={preference})", 0, now(), preference, owner_id))
     log(job_id, "info", f"Job queued (preference={preference})")
     kick()
     return job_id

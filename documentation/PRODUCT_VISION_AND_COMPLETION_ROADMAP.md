@@ -314,6 +314,8 @@ After P1, proceed to **P2 (review/correction loop)**, then **P3 (approval harden
 
 **Honest completion state:** initial usable product is **not fully complete**. Core technical workflow is present, but P4 real supported-language validation and some P3 editing controls remain incomplete.
 
+**2026-12-26 post-Job9 fixes (verified, not committed):** ffmpeg cuts now re-encode for accurate duration (fixes copy-mode drift); selection adds gap/low-coverage penalty and caps confidence (addresses scene/gap/overconfident scoring seen in Job #9); subtitle long-cue normalization already in P1 code for new runs. Regression tests added (`tests/test_p1_p2_fixes.py`). Job #9 itself not reprocessed.
+
 ---
 
 ## Evidence references

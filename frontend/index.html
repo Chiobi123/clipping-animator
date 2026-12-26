@@ -190,6 +190,27 @@
           <div id="settingsInfo" class="kv"></div>
           <p class="muted small">Configure via <code>configuration/.env</code> (see <code>.env.example</code>). No secrets are shown. Storage root can point to an external drive.</p>
         </div>
+        <div class="panel" style="margin-top:12px">
+          <div class="panel-head"><h2>Account / Admin users</h2><div class="actions"><button class="btn small-btn ghost" onclick="loadAuthMe()">Refresh</button></div></div>
+          <div id="authStatusBox" class="small muted">Not loaded.</div>
+          <div class="grid2" style="margin-top:8px">
+            <div>
+              <h3>Login</h3>
+              <label class="small">Email <input id="loginEmail" type="email" style="width:100%"></label>
+              <label class="small">Password <input id="loginPass" type="password" style="width:100%"></label>
+              <div class="actions" style="margin-top:8px"><button class="btn small-btn" onclick="doLogin()">Login</button><button class="btn small-btn ghost" onclick="doLogout()">Logout</button></div>
+            </div>
+            <div>
+              <h3>Admin: create user</h3>
+              <label class="small">Email <input id="newUserEmail" type="email" style="width:100%"></label>
+              <label class="small">Password <input id="newUserPass" type="password" style="width:100%"></label>
+              <label class="small">Role <select id="newUserRole"><option value="user">user</option><option value="admin">admin</option></select></label>
+              <div class="actions" style="margin-top:8px"><button class="btn small-btn" onclick="adminCreateUser()">Create user</button></div>
+            </div>
+          </div>
+          <h3 style="margin-top:10px">Users (admin)</h3>
+          <div id="usersList" class="small muted">Admin only.</div>
+        </div>
       </section>
     </main>
   </div>
