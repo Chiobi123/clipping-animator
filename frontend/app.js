@@ -56,7 +56,7 @@ const api = async (url, opts={}) => {
   if (APP_CONFIG.DEPLOYMENT_MODE === 'static' && !API_BASE) {
     throw new Error('Local processing engine not connected (static dashboard mode).');
   }
-  const res = await fetch(target, opts);
+  const res = await fetch(target, { credentials: 'same-origin', ...opts });
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('application/json') ? await res.json() : await res.text();
   // Netlify SPA redirect can return index.html (200) for /api/* when no backend is connected.
