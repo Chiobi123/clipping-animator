@@ -21,33 +21,44 @@ async function checkBackend() {
 }
 
 function setDisconnectedUI() {
+  const isStatic = APP_CONFIG.DEPLOYMENT_MODE === 'static' && !API_BASE;
   const badge = $('svcBadge');
-  if (badge) { badge.className = 'badge err'; badge.textContent = 'local engine disconnected'; }
+  if (badge) { badge.className = 'badge err'; badge.textContent = isStatic ? 'local engine disconnected' : 'backend disconnected'; }
   const sub = $('pageSub');
-  if (sub) sub.textContent = 'Static dashboard (Netlify) — local processing engine not connected. Processing runs on your local machine only.';
+  if (sub) sub.textContent = isStatic
+    ? 'Static dashboard (Netlify) — local processing engine not connected. Processing runs on your local machine only.'
+    : 'Local dashboard — backend not reachable. Start/restart the local backend and retry.';
   const alert = $('storageAlert');
   if (alert) {
     alert.style.display = 'block';
-    alert.innerHTML = '<div class="panel-head"><h2>Local processing engine not connected</h2><span class="badge warn">disconnected</span></div>' +
-      '<div class="muted" style="line-height:1.6">This Netlify/static dashboard is UI-only. The processing backend (FastAPI/FFmpeg/Whisper/Ollama/DB/storage) runs on your local machine and is not exposed publicly. ' +
-      'No processing is available from this page until a secure local connection is configured.</div>' +
-      '<div class="muted small" style="margin-top:8px">Local mode: run the backend at http://127.0.0.1:8765 and open the local dashboard. Remote mode requires an approved secure connection architecture (not configured).</div>';
+    alert.innerHTML = isStatic
+      ? '<div class="panel-head"><h2>Local processing engine not connected</h2><span class="badge warn">disconnected</span></div>' +
+        '<div class="muted" style="line-height:1.6">This Netlify/static dashboard is UI-only. The processing backend (FastAPI/FFmpeg/Whisper/Ollama/DB/storage) runs on your local machine and is not exposed publicly. ' +
+        'No processing is available from this page until a secure local connection is configured.</div>' +
+        '<div class="muted small" style="margin-top:8px">Local mode: run the backend at http://127.0.0.1:8765 and open the local dashboard. Remote mode requires an approved secure connection architecture (not configured).</div>'
+      : '<div class="panel-head"><h2>Backend not connected</h2><span class="badge err">disconnected</span></div>' +
+        '<div class="muted" style="line-height:1.6">The local dashboard could not reach the FastAPI backend. Make sure the backend is running on this machine, then retry.</div>' +
+        '<div class="actions" style="margin-top:10px"><button class="btn" onclick="initDashboard()">Retry connection</button></div>';
   }
   const ids = ['statCards','storageInfo','servicesInfo','recentJobs','videoList','jobsList','clipsList','analysisResult','historyList','approvalsList'];
-  ids.forEach(id => { const el=$(id); if(el && !el.innerHTML.trim()) el.innerHTML = '<div class="muted">Unavailable — local processing engine not connected.</div>'; });
-  // disable actions that would hit backend (keep navigation usable)
+  ids.forEach(id => { const el=$(id); if(el && !el.innerHTML.trim()) el.innerHTML = '<div class="muted">Unavailable — backend not connected.</div>'; });
+  // disable actions only for true static/no-backend mode
   document.querySelectorAll('button').forEach(b => {
     if (b.classList.contains('nav-item')) return;
     const t=(b.textContent||'').toLowerCase();
-    if (['refresh','run synthetic demo','upload','import local path','download & ingest','generate synthetic & process','process','regenerate candidates (new job)','apply','load','approve','reject','cancel'].some(x=>t.includes(x))) {
+    const action = ['run synthetic demo','upload','import local path','download & ingest','generate synthetic & process','process','regenerate candidates (new job)','apply','load','approve','reject','cancel'].some(x=>t.includes(x));
+    if (isStatic && action) {
       b.disabled = true;
       b.title = 'Disabled: local processing engine not connected';
+    } else if (!isStatic) {
+      b.disabled = false;
+      if (b.title === 'Disabled: local processing engine not connected') b.title = '';
     }
   });
   // keep auth controls usable
-  document.querySelectorAll('button[onclick="doLogin()"],button[onclick="doLogout()"],button[onclick="adminCreateUser()"],button[onclick="loadAuthMe()"],button[onclick="loadUsers()"]').forEach(b=>{ b.disabled=false; b.title=''; });
+  document.querySelectorAll('button[onclick="doLogin()"],button[onclick="doLogout()"],button[onclick="adminCreateUser()"],button[onclick="loadAuthMe()"],button[onclick="loadUsers()"],button[onclick="initDashboard()"]').forEach(b=>{ b.disabled=false; b.title=''; });
   const demo = document.getElementById('quickDemoBtn');
-  if (demo) demo.textContent = 'Demo (disconnected)';
+  if (demo) demo.textContent = isStatic ? 'Demo (disconnected)' : 'Run synthetic demo';
 }
 
 const api = async (url, opts={}) => {
@@ -129,12 +140,22 @@ async function loadOverview(){
     $('svcBadge').textContent = svc.ffmpeg.ok ? 'core services ok' : 'ffmpeg issue';
     $('recentJobs').innerHTML = jobsTable(jobs.slice(0,8));
   }catch(e){
+    if(e && e.status===401){
+      backendConnected = true;
+      const alert=$('storageAlert'); if(alert){ alert.style.display='none'; alert.innerHTML=''; }
+      $('statCards').innerHTML = ['Videos','Jobs','Running','Queued','Clips','Approved'].map(l=>`<div class="card"><div class="label">${l}</div><div class="value">-</div></div>`).join('');
+      $('storageInfo').innerHTML = '<div class="muted">Sign in (Settings → Account) to load system details.</div>';
+      $('servicesInfo').innerHTML = '<div class="muted">Sign in (Settings → Account) to load service status.</div>';
+      $('recentJobs').innerHTML = '<div class="muted">Sign in (Settings → Account) to view jobs.</div>';
+      const badge=$('svcBadge'); if(badge){ badge.className='badge warn'; badge.textContent='login required'; }
+      return;
+    }
     backendConnected = false;
     setDisconnectedUI();
     $('statCards').innerHTML = ['Videos','Jobs','Running','Queued','Clips','Approved'].map(l=>`<div class="card"><div class="label">${l}</div><div class="value">-</div></div>`).join('');
-    $('storageInfo').innerHTML = '<div class="muted">Unavailable — local processing engine not connected.</div>';
-    $('servicesInfo').innerHTML = '<div class="muted">Unavailable — local processing engine not connected.</div>';
-    $('recentJobs').innerHTML = '<div class="muted">No data. Connect local backend to view real jobs.</div>';
+    $('storageInfo').innerHTML = '<div class="muted">Unavailable — backend not connected.</div>';
+    $('servicesInfo').innerHTML = '<div class="muted">Unavailable — backend not connected.</div>';
+    $('recentJobs').innerHTML = '<div class="muted">No data. Start backend and retry.</div>';
   }
 }
 function kv(obj){ return Object.entries(obj).map(([k,v])=>`<div class="k">${esc(k)}</div><div>${esc(String(v??'-'))}</div>`).join(''); }
@@ -506,9 +527,22 @@ async function initDashboard(){
   }
   await checkBackend();
   if(!backendConnected){
+    // retry once (backend may be warming/restarting)
+    try{ await new Promise(r=>setTimeout(r, 800)); }catch(_e){}
+    await checkBackend();
+  }
+  if(!backendConnected){
     // don't hard-disable everything if backend is up but auth is required; check health again softly
     try{ const r=await fetch(apiUrl('/api/auth/status')); backendConnected = r.ok; }catch(e){ backendConnected=false; }
   }
+  if(!backendConnected){
+    setDisconnectedUI();
+    return;
+  }
+  // backend reachable: clear stale disconnected banner
+  const alert=$('storageAlert'); if(alert){ alert.style.display='none'; alert.innerHTML=''; }
+  const sub=$('pageSub'); if(sub) sub.textContent='Local processing pipeline - CapCut finishing - approval-gated';
+  await loadAuthMe();
   showTab('overview');
 }
 
