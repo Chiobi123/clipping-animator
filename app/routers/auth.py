@@ -75,7 +75,7 @@ def list_users(request: Request):
 
 @router.post('/api/auth/users')
 def admin_create_user(request: Request, email: str = Form(...), password: str = Form(...), role: str = Form('user')):
-    _require_admin(request)
+    admin = _require_admin(request)
     rate_limit(f"admin_create:{request.client.host if request.client else 'x'}", 20, 600)
     role = role if role in ('user','admin') else 'user'
     try:
